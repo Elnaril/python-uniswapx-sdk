@@ -14,7 +14,10 @@ from web3 import (
 )
 from web3.types import Wei
 
-from uniswapx_sdk.constants import exclusive_dutch_order_reactor_address
+from uniswapx_sdk.constants import (
+    exclusive_dutch_order_reactor_address,
+    order_quoter_address,
+)
 from uniswapx_sdk.encoder import (
     DecayTime,
     ExclusiveDutchOrderEncoder,
@@ -29,10 +32,10 @@ from uniswapx_sdk.resolver import OrderResolver
 
 
 web3_provider = os.environ['WEB3_HTTP_PROVIDER_URL_ETHEREUM_MAINNET']
-ganache_endpoint = "http://127.0.0.1:8545"
-w3 = Web3(Web3.HTTPProvider(ganache_endpoint))
+anvil_endpoint = "http://127.0.0.1:8545"
+w3 = Web3(Web3.HTTPProvider(anvil_endpoint))
 chain_id = 1
-block_number = 18949582
+block_number = 26642130
 gas_limit = 800_000
 
 alice_account = Account.from_key(keccak(text="moo"))
@@ -52,26 +55,24 @@ usdc_contract = w3.eth.contract(address=usdc_address, abi=erc20_abi)
 ur_address = Web3.to_checksum_address("0xEf1c6E67703c7BD7107eed8303Fbe6EC2554BF6B")
 reactor_address = exclusive_dutch_order_reactor_address
 permit2_address = Web3.to_checksum_address("0x000000000022D473030F116dDEE9F6B43aC78BA3")
-# OrderQuoter deployed at the forked block.
-quoter_address = Web3.to_checksum_address("0x54539967a06Fc0E3C3ED0ee320Eb67362D13C5fF")
+quoter_address = order_quoter_address
 
 start_amount, end_amount = int(0.52 * 10**18), int(0.51 * 10**18)
 
 
-def launch_ganache():
-    ganache_process = subprocess.Popen(
-        f"""ganache
-        --logging.quiet='true'
-        --fork.url='{web3_provider}'
-        --chain.chainId='{chain_id}'
-        --fork.blockNumber='{block_number}'
-        --miner.defaultGasPrice='15000000000'
-        --wallet.accounts='{alice_account.key.hex()}','{init_amount}' '{bob_account.key.hex()}','{init_amount}'
-        """.replace("\n", " "),
+def launch_anvil():
+    anvil_process = subprocess.Popen(
+        " ".join([
+            "anvil",
+            f"--fork-url {web3_provider}",
+            f"--fork-block-number {block_number}",
+            f"--chain-id {chain_id}",
+            "--mnemonic-seed-unsafe 8721345628937456298",
+        ]),
         shell=True,
     )
     time.sleep(3)
-    parent_id = ganache_process.pid
+    parent_id = anvil_process.pid
     return parent_id
 
 
@@ -85,9 +86,14 @@ def kill_processes(parent_id):
     subprocess.run(f"kill {' '.join(processes)}", shell=True, text=True, capture_output=True)
 
 
+def fund_accounts():
+    for account in (alice_account, bob_account):
+        w3.provider.make_request("anvil_setBalance", [account.address, hex(init_amount)])
+
+
 def check_initialization():
-    assert w3.eth.chain_id == chain_id  # 1337
-    assert w3.eth.block_number == block_number + 1
+    assert w3.eth.chain_id == chain_id
+    assert w3.eth.block_number == block_number
     assert w3.eth.get_balance(alice_account.address) == init_amount == w3.eth.get_balance(bob_account.address)
     assert usdc_contract.functions.balanceOf(alice_account.address).call() == 0
     assert usdc_contract.functions.balanceOf(bob_account.address).call() == 0
@@ -117,6 +123,7 @@ def alice_buys_usdc():
     v3_path = [weth_address, 500, usdc_address]
     v3_out_amount = 1000 * 10**6
     v3_amount_in_max = 1 * 10**18
+    alice_eth_balance_before = w3.eth.get_balance(alice_account.address)
     encoded_input = (
         codec
         .encode
@@ -131,7 +138,8 @@ def alice_buys_usdc():
     receipt = w3.eth.wait_for_transaction_receipt(trx_hash)
     assert receipt["status"] == 1  # trx success
     assert usdc_contract.functions.balanceOf(alice_account.address).call() == 1000 * 10**6
-    assert w3.eth.get_balance(alice_account.address) == 99550847420440762427
+    alice_eth_balance_after = w3.eth.get_balance(alice_account.address)
+    assert alice_eth_balance_before - v3_amount_in_max - 10**17 < alice_eth_balance_after < alice_eth_balance_before
     print(" => BUY USDC: OK")
 
 
@@ -142,7 +150,7 @@ def alice_approves_permit2_for_usdc():
             "from": alice_account.address,
             "gas": gas_limit,
             "maxPriorityFeePerGas": w3.eth.max_priority_fee,
-            "maxFeePerGas": Wei(30 * 10**9),
+            "maxFeePerGas": Wei(int(w3.eth.gas_price * 2) + w3.eth.max_priority_fee),
             "type": '0x2',
             "chainId": chain_id,
             "value": 0,
@@ -165,7 +173,7 @@ def alice_creates_dutch_order():
         nonce=get_nonce(),
         deadline=deadline,
     )
-    decay_time = DecayTime(get_deadline(-1), deadline)
+    decay_time = DecayTime(w3.eth.get_block("latest")["timestamp"] - 1, deadline)
     dutch_input = ExclusiveDutchOrderInput(usdc_address, 1000 * 10**6, 1000 * 10**6)
 
     dutch_outputs = (
@@ -194,7 +202,7 @@ def alice_creates_dutch_order():
 
 def bob_resolves_order(order, sig):
     async def _resolve():
-        resolver = await OrderResolver.create(rpc_endpoint=ganache_endpoint, quoter_address=quoter_address)
+        resolver = await OrderResolver.create(rpc_endpoint=anvil_endpoint, quoter_address=quoter_address)
         try:
             return await resolver.resolve(order, sig)
         finally:
@@ -215,6 +223,7 @@ def bob_resolves_order(order, sig):
 
 
 def bob_executes_order(order, sig, resolved_order):
+    alice_eth_balance_before = w3.eth.get_balance(alice_account.address)
     encoded_input = ExclusiveDutchOrderEncoder.encode_execute(order, sig)
     trx_hash = send_transaction(bob_account, reactor_address, resolved_order[2][0][1], encoded_input)
 
@@ -222,7 +231,8 @@ def bob_executes_order(order, sig, resolved_order):
     assert receipt["status"] == 1  # trx success
     assert usdc_contract.functions.balanceOf(alice_account.address).call() == 0
     assert usdc_contract.functions.balanceOf(bob_account.address).call() == 1000 * 10 ** 6
-    assert w3.eth.get_balance(alice_account.address) > 100 * 10**18
+    alice_eth_balance_after = w3.eth.get_balance(alice_account.address)
+    assert end_amount <= alice_eth_balance_after - alice_eth_balance_before <= start_amount
     print(" => EXECUTE ORDER: OK")
 
 
@@ -230,6 +240,7 @@ def launch_integration_tests():
     print("------------------------------------------")
     print("| Launching integration tests            |")
     print("------------------------------------------")
+    fund_accounts()
     check_initialization()
     alice_buys_usdc()
     alice_approves_permit2_for_usdc()
@@ -245,12 +256,12 @@ def print_success_message():
 
 
 def main():
-    ganache_pid = launch_ganache()
+    anvil_pid = launch_anvil()
     try:
         launch_integration_tests()
         print_success_message()
     finally:
-        kill_processes(ganache_pid)
+        kill_processes(anvil_pid)
 
 
 if __name__ == "__main__":
