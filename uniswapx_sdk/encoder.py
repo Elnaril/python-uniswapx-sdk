@@ -8,6 +8,7 @@ import time
 from typing import (
     Any,
     Dict,
+    List,
     Sequence,
     Tuple,
     Union,
@@ -27,17 +28,19 @@ from web3.types import (
 from uniswapx_sdk.constants import (
     _execute_function_selector,
     exclusive_dutch_order_abi,
+    exclusive_dutch_order_reactor_address,
     exclusive_dutch_order_types,
-    permit2_domain_data,
 )
+from uniswapx_sdk.constants import permit2_address as default_permit2_address
+from uniswapx_sdk.constants import permit2_domain_data
 
 
 @dataclass
 class ExclusiveDutchOrderInfo:
-    reactor: Union[ChecksumAddress, HexStr, str, bytes]
     swapper: Union[ChecksumAddress, HexStr, str, bytes]
     nonce: int
     deadline: int
+    reactor: Union[ChecksumAddress, HexStr, str, bytes] = exclusive_dutch_order_reactor_address
     validation_callback: Union[HexStr, ChecksumAddress, str] = "0x0000000000000000000000000000000000000000"
     validation_data: bytes = b""
 
@@ -98,9 +101,14 @@ def get_nonce() -> int:
 
 
 class Encoder:
-    def __init__(self, chain_id: int, order_abi: Sequence[str]) -> None:
+    def __init__(
+            self,
+            chain_id: int,
+            order_abi: Sequence[str],
+            permit2_address: Union[ChecksumAddress, HexStr, str] = default_permit2_address) -> None:
         self.chain_id = chain_id
         self.order_abi = order_abi
+        self.permit2_address = Web3.to_checksum_address(permit2_address)
 
     def encode(self, args: Sequence[Any]) -> bytes:
         return encode(self.order_abi, args)
@@ -108,6 +116,7 @@ class Encoder:
     def create_signable_message(self, message_types: Dict[str, Any], message_data: Dict[str, Any]) -> SignableMessage:
         domain_data = dict(permit2_domain_data)
         domain_data["chainId"] = self.chain_id
+        domain_data["verifyingContract"] = self.permit2_address
         return encode_typed_data(
             domain_data=domain_data,
             message_types=message_types,
@@ -126,8 +135,12 @@ class Encoder:
 
 
 class ExclusiveDutchOrderEncoder(Encoder):
-    def __init__(self, chain_id: int) -> None:
-        super().__init__(chain_id, exclusive_dutch_order_abi)
+    def __init__(
+            self,
+            chain_id: int,
+            order_abi: Sequence[str] = exclusive_dutch_order_abi,
+            permit2_address: Union[ChecksumAddress, HexStr, str] = default_permit2_address) -> None:
+        super().__init__(chain_id, order_abi, permit2_address)
 
     @staticmethod
     def _create_args(
@@ -136,7 +149,14 @@ class ExclusiveDutchOrderEncoder(Encoder):
             dutch_input: ExclusiveDutchOrderInput,
             dutch_outputs: Tuple[ExclusiveDutchOrderOutput, ...],
             exclusive_filler: ExclusiveFiller) -> Tuple[Any, ...]:
-        args = [astuple(order_info)]
+        args: List[Tuple[Any, ...]] = [(
+            order_info.reactor,
+            order_info.swapper,
+            order_info.nonce,
+            order_info.deadline,
+            order_info.validation_callback,
+            order_info.validation_data,
+        )]
         args.extend(astuple(decay_time))
         args.extend(astuple(exclusive_filler))
         args.append(astuple(dutch_input))

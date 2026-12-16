@@ -53,8 +53,13 @@ async def test_get_orders(order_status, limit, order_hash, expected_order_count,
     api_result = await api.get_orders(order_status=order_status, limit=limit, **kwargs)
     assert len(api_result["orders"]) == expected_order_count
     if expected_orders:
-        for o in expected_orders:
-            assert o in api_result["orders"]
+        for expected_order in expected_orders:
+            # The API may return additional fields (e.g. quoteId, nonce, swapper),
+            # so only check that the expected fields are present with the expected values.
+            assert any(
+                all(actual_order.get(key) == value for key, value in expected_order.items())
+                for actual_order in api_result["orders"]
+            )
 
     async with ClientSession() as client_session:
         api_result_with_seesion = await api.get_orders(order_status=order_status, limit=limit, session=client_session, **kwargs)  # noqa

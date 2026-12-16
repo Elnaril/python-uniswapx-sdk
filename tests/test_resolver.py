@@ -5,8 +5,13 @@ import pytest
 from web3 import AsyncWeb3
 from web3.types import HexStr
 
+from uniswapx_sdk.constants import order_quoter_address
 from uniswapx_sdk.exceptions import order_validation_exceptions
 from uniswapx_sdk.resolver import OrderResolver
+
+
+# OrderQuoter deployed at the historical blocks used by the test vectors below.
+historical_order_quoter_address = AsyncWeb3.to_checksum_address("0x54539967a06Fc0E3C3ED0ee320Eb67362D13C5fF")
 
 
 encoded_order_1 = HexStr("0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000658809c90000000000000000000000000000000000000000000000000000000065880a050000000000000000000000002008b6c3d07b061a84f790c035c2f6dc11a0be700000000000000000000000000000000000000000000000000000000000000064000000000000000000000000dac17f958d2ee523a2206206994597c13d831ec7000000000000000000000000000000000000000000000000000000006c5274a2000000000000000000000000000000000000000000000000000000006c5274a200000000000000000000000000000000000000000000000000000000000002000000000000000000000000006000da47483062a0d734ba3dc7576ce6a0b645c4000000000000000000000000033f50fdfce0dfb6aadbca89221d002b003436dd046832f6e4287ab217c8b0c0301573edcef40afca419cc0b9902b6cea83219000000000000000000000000000000000000000000000000000000000065880a11000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000002000000000000000000000000c02aaa39b223fe8d0a0e5c4f27ead9083c756cc20000000000000000000000000000000000000000000000000af7af81daf163570000000000000000000000000000000000000000000000000ace07c1c27dfa28000000000000000000000000033f50fdfce0dfb6aadbca89221d002b003436dd000000000000000000000000c02aaa39b223fe8d0a0e5c4f27ead9083c756cc2000000000000000000000000000000000000000000000000000437c55ad5296d000000000000000000000000000000000000000000000000000427c052b845fb00000000000000000000000037a8f295612602f2774d331e562be9e61b83a327")  # noqa
@@ -37,7 +42,10 @@ signature_4 = HexStr("0x04ff6b7dffc473ab3ad0d8635d1ce8fda152e3ef1786d66683edc84d
     )
 )
 async def test_resolver(encoded_order, signature, block_number, expected_resolved_order, expected_exception_cause):
-    resolver = await OrderResolver.create(rpc_endpoint=os.environ["RPC_ENDPOINT"])
+    resolver = await OrderResolver.create(
+        rpc_endpoint=os.environ["RPC_ENDPOINT"],
+        quoter_address=historical_order_quoter_address,
+    )
     if expected_exception_cause:
         with pytest.raises(order_validation_exceptions[expected_exception_cause]):
             _ = await resolver.resolve(encoded_order, signature, block_number)
@@ -50,9 +58,16 @@ async def test_resolver(encoded_order, signature, block_number, expected_resolve
 async def test_order_resolver_creation():
     resolver_1 = await OrderResolver.create(rpc_endpoint=os.environ["RPC_ENDPOINT"])
     assert resolver_1._chain_id == 1
+    assert resolver_1._quoter.address == order_quoter_address
 
     resolver_2 = await OrderResolver.create(w3=AsyncWeb3(AsyncWeb3.AsyncHTTPProvider(os.environ["RPC_ENDPOINT"])))
     assert resolver_2._chain_id == 1
+
+    resolver_3 = await OrderResolver.create(
+        rpc_endpoint=os.environ["RPC_ENDPOINT"],
+        quoter_address=historical_order_quoter_address,
+    )
+    assert resolver_3._quoter.address == historical_order_quoter_address
 
     with pytest.raises(ValueError):
         _ = await OrderResolver.create()

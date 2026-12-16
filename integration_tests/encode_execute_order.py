@@ -14,6 +14,7 @@ from web3 import (
 )
 from web3.types import Wei
 
+from uniswapx_sdk.constants import exclusive_dutch_order_reactor_address
 from uniswapx_sdk.encoder import (
     DecayTime,
     ExclusiveDutchOrderEncoder,
@@ -49,8 +50,10 @@ usdc_address = Web3.to_checksum_address("0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606e
 usdc_contract = w3.eth.contract(address=usdc_address, abi=erc20_abi)
 
 ur_address = Web3.to_checksum_address("0xEf1c6E67703c7BD7107eed8303Fbe6EC2554BF6B")
-reactor_address = Web3.to_checksum_address("0x6000da47483062a0d734ba3dc7576ce6a0b645c4")
+reactor_address = exclusive_dutch_order_reactor_address
 permit2_address = Web3.to_checksum_address("0x000000000022D473030F116dDEE9F6B43aC78BA3")
+# OrderQuoter deployed at the forked block.
+quoter_address = Web3.to_checksum_address("0x54539967a06Fc0E3C3ED0ee320Eb67362D13C5fF")
 
 start_amount, end_amount = int(0.52 * 10**18), int(0.51 * 10**18)
 
@@ -190,7 +193,7 @@ def alice_creates_dutch_order():
 
 
 def bob_resolves_order(order, sig):
-    resolver = asyncio.run(OrderResolver.create(rpc_endpoint=ganache_endpoint))
+    resolver = asyncio.run(OrderResolver.create(rpc_endpoint=ganache_endpoint, quoter_address=quoter_address))
     resolved_order = asyncio.run(resolver.resolve(order, sig))
     outputs = resolved_order[2]
     assert len(outputs) == 1

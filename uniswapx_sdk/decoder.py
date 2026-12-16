@@ -31,5 +31,5 @@ class Decoder:
 
 
 class ExclusiveDutchOrderDecoder(Decoder):
-    def __init__(self) -> None:
-        super().__init__(exclusive_dutch_order_abi)
+    def __init__(self, abi: Sequence[str] = exclusive_dutch_order_abi) -> None:
+        super().__init__(abi)

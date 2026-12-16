@@ -9,6 +9,11 @@ import pytest
 from web3.types import HexBytes
 
 from tests.conftest import order_4
+from uniswapx_sdk.constants import (
+    exclusive_dutch_order_abi,
+    exclusive_dutch_order_reactor_address,
+    permit2_address,
+)
 from uniswapx_sdk.encoder import (
     DecayTime,
     ExclusiveDutchOrderEncoder,
@@ -55,7 +60,14 @@ order_details_1 = \
         ),
     )
 
-order_info_1 = ExclusiveDutchOrderInfo(*order_details_1[0][0])
+order_info_1 = ExclusiveDutchOrderInfo(
+    reactor=order_details_1[0][0][0],
+    swapper=order_details_1[0][0][1],
+    nonce=order_details_1[0][0][2],
+    deadline=order_details_1[0][0][3],
+    validation_callback=order_details_1[0][0][4],
+    validation_data=order_details_1[0][0][5],
+)
 decay_time_1 = DecayTime(order_details_1[0][1], order_details_1[0][2])
 dutch_input_1 = ExclusiveDutchOrderInput(*order_details_1[0][5])
 dutch_outputs_1 = (ExclusiveDutchOrderOutput(*order_details_1[0][6][0]), ExclusiveDutchOrderOutput(*order_details_1[0][6][1]))  # noqa
@@ -87,6 +99,19 @@ def test_exclusive_dutch_order_encoder(order, expected_args, expected_encoded_or
     encoded_order, signable_message = encoder.encode_order(*order_1)
     assert expected_encoded_order == to_hex(encoded_order)
     assert expected_signable_message == signable_message
+
+
+def test_default_reactor_and_custom_abi():
+    order_info = ExclusiveDutchOrderInfo(
+        swapper=order_info_1.swapper,
+        nonce=order_info_1.nonce,
+        deadline=order_info_1.deadline,
+    )
+    assert order_info.reactor == exclusive_dutch_order_reactor_address
+
+    encoder = ExclusiveDutchOrderEncoder(1, order_abi=exclusive_dutch_order_abi, permit2_address=permit2_address)
+    assert encoder.order_abi == exclusive_dutch_order_abi
+    assert encoder.permit2_address == permit2_address
 
 
 def test_get_nonce():

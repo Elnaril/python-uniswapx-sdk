@@ -1,6 +1,8 @@
 from typing import (
     Any,
+    Dict,
     Optional,
+    Sequence,
     Tuple,
     Union,
 )
@@ -20,10 +22,8 @@ from web3.types import (
     HexStr,
 )
 
-from uniswapx_sdk.constants import (
-    order_quoter_abi,
-    order_quoters,
-)
+from uniswapx_sdk.constants import order_quoter_abi
+from uniswapx_sdk.constants import order_quoter_address as default_order_quoter_address
 from uniswapx_sdk.exceptions import (
     order_validation_exceptions,
     OrderValidationError,
@@ -31,26 +31,38 @@ from uniswapx_sdk.exceptions import (
 
 
 class OrderResolver:
-    def __init__(self,  w3: AsyncWeb3, chain_id: int, quoter_address: ChecksumAddress) -> None:
+    def __init__(
+            self,
+            w3: AsyncWeb3,
+            chain_id: int,
+            quoter_address: Union[ChecksumAddress, HexStr, str] = default_order_quoter_address,
+            quoter_abi: Union[str, Sequence[Dict[str, Any]]] = order_quoter_abi) -> None:
         self._w3 = w3
         self._chain_id = chain_id
-        self._quoter = self._w3.eth.contract(address=quoter_address, abi=order_quoter_abi)
+        self._quoter = self._w3.eth.contract(
+            address=AsyncWeb3.to_checksum_address(quoter_address),
+            abi=quoter_abi,
+        )
 
     @classmethod
     async def create(
             cls,
             w3: Optional[AsyncWeb3] = None,
-            rpc_endpoint: Optional[str] = None) -> "OrderResolver":
+            rpc_endpoint: Optional[str] = None,
+            quoter_address: Union[ChecksumAddress, HexStr, str] = default_order_quoter_address,
+            quoter_abi: Union[str, Sequence[Dict[str, Any]]] = order_quoter_abi) -> "OrderResolver":
         """
         Create an OrderResolver instance which is used to validate and quote UniswapX signed orders.
 
         :param w3: a valid AsyncWeb3 instance (if no rpc endpoint is given)
         :param rpc_endpoint: an rpc endpoint address (if no w3 instance is given)
+        :param quoter_address: optional. The OrderQuoter address. Defaults to the Ethereum mainnet OrderQuoter.
+        :param quoter_abi: optional. The OrderQuoter ABI. Defaults to the UniswapX OrderQuoter ABI.
         :return: an OrderResolver instance
         """
         _w3 = cls._get_w3(rpc_endpoint, w3)
         chain_id = await _w3.eth.chain_id
-        return cls(_w3, chain_id, order_quoters[chain_id])
+        return cls(_w3, chain_id, quoter_address, quoter_abi)
 
     @staticmethod
     def _get_w3(rpc_endpoint: Optional[str], w3: Optional[AsyncWeb3]) -> AsyncWeb3:
