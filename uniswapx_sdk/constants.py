@@ -1,5 +1,5 @@
+from eth_typing.encoding import HexStr
 from web3 import AsyncWeb3
-from web3.types import HexStr
 
 
 # Ethereum mainnet defaults. For other chains, provide the corresponding addresses and ABIs
