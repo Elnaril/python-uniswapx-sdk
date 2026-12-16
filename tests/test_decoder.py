@@ -1,4 +1,4 @@
-from eth_utils import to_hex
+from eth_utils.conversions import to_hex
 import pytest
 
 from uniswapx_sdk.decoder import ExclusiveDutchOrderDecoder

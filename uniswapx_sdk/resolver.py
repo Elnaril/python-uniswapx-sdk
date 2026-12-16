@@ -1,12 +1,9 @@
-from typing import (
-    Any,
-    Dict,
-    Optional,
-    Sequence,
-    Tuple,
-    Union,
-)
+from collections.abc import Sequence
+from typing import Any
 
+from eth_typing import ChecksumAddress
+from eth_typing.encoding import HexStr
+from hexbytes import HexBytes
 from web3 import (
     AsyncHTTPProvider,
     AsyncWeb3,
@@ -15,12 +12,7 @@ from web3.exceptions import (
     ContractCustomError,
     ContractLogicError,
 )
-from web3.types import (
-    BlockIdentifier,
-    ChecksumAddress,
-    HexBytes,
-    HexStr,
-)
+from web3.types import BlockIdentifier
 
 from uniswapx_sdk.constants import order_quoter_abi
 from uniswapx_sdk.constants import order_quoter_address as default_order_quoter_address
@@ -33,10 +25,10 @@ from uniswapx_sdk.exceptions import (
 class OrderResolver:
     def __init__(
             self,
-            w3: AsyncWeb3,
+            w3: AsyncWeb3[Any],
             chain_id: int,
-            quoter_address: Union[ChecksumAddress, HexStr, str] = default_order_quoter_address,
-            quoter_abi: Union[str, Sequence[Dict[str, Any]]] = order_quoter_abi) -> None:
+            quoter_address: ChecksumAddress | HexStr | str = default_order_quoter_address,
+            quoter_abi: str | Sequence[dict[str, Any]] = order_quoter_abi) -> None:
         self._w3 = w3
         self._chain_id = chain_id
         self._quoter = self._w3.eth.contract(
@@ -47,10 +39,10 @@ class OrderResolver:
     @classmethod
     async def create(
             cls,
-            w3: Optional[AsyncWeb3] = None,
-            rpc_endpoint: Optional[str] = None,
-            quoter_address: Union[ChecksumAddress, HexStr, str] = default_order_quoter_address,
-            quoter_abi: Union[str, Sequence[Dict[str, Any]]] = order_quoter_abi) -> "OrderResolver":
+            w3: AsyncWeb3[Any] | None = None,
+            rpc_endpoint: str | None = None,
+            quoter_address: ChecksumAddress | HexStr | str = default_order_quoter_address,
+            quoter_abi: str | Sequence[dict[str, Any]] = order_quoter_abi) -> "OrderResolver":
         """
         Create an OrderResolver instance which is used to validate and quote UniswapX signed orders.
 
@@ -64,8 +56,12 @@ class OrderResolver:
         chain_id = await _w3.eth.chain_id
         return cls(_w3, chain_id, quoter_address, quoter_abi)
 
+    async def close(self) -> None:
+        """Disconnect the underlying web3 provider."""
+        await self._w3.provider.disconnect()
+
     @staticmethod
-    def _get_w3(rpc_endpoint: Optional[str], w3: Optional[AsyncWeb3]) -> AsyncWeb3:
+    def _get_w3(rpc_endpoint: str | None, w3: AsyncWeb3[Any] | None) -> AsyncWeb3[Any]:
         if w3:
             return w3
         elif rpc_endpoint:
@@ -75,9 +71,9 @@ class OrderResolver:
 
     async def resolve(
             self,
-            encoded_order: Union[HexStr, HexBytes],
-            signature: Union[HexStr, HexBytes],
-            block_identifier: BlockIdentifier = "latest") -> Tuple[Any, ...]:
+            encoded_order: HexStr | HexBytes,
+            signature: HexStr | HexBytes,
+            block_identifier: BlockIdentifier = "latest") -> tuple[Any, ...]:
         """
         Return the resolved order or raise an OrderValidationError
         :param encoded_order: the first parameter of a signed order sent to a reactor's execution function
@@ -86,7 +82,7 @@ class OrderResolver:
         :return: the resolved order
         """
         try:
-            resolved_order: Tuple[Any, ...] = (
+            resolved_order: tuple[Any, ...] = (
                 await self._quoter.functions.quote(encoded_order, signature).call(block_identifier=block_identifier)
             )
             return resolved_order

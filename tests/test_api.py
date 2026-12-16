@@ -39,7 +39,7 @@ order_1 = {
 }
 
 
-@pytest.mark.asyncio(scope="session")
+@pytest.mark.asyncio(loop_scope="session")
 @pytest.mark.parametrize(
     "order_status, limit, order_hash, expected_order_count, expected_orders",
     (

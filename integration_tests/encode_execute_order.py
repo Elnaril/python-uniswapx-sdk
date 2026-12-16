@@ -107,7 +107,7 @@ def send_transaction(from_account, to_address, value, encoded_data):
         "nonce": w3.eth.get_transaction_count(from_account.address),
         "data": encoded_data,
     }
-    raw_transaction = w3.eth.account.sign_transaction(trx_params, from_account.key).rawTransaction
+    raw_transaction = w3.eth.account.sign_transaction(trx_params, from_account.key).raw_transaction
     trx_hash = w3.eth.send_raw_transaction(raw_transaction)
     return trx_hash
 
@@ -149,7 +149,7 @@ def alice_approves_permit2_for_usdc():
             "nonce": w3.eth.get_transaction_count(alice_account.address),
         }
     )
-    raw_transaction = w3.eth.account.sign_transaction(trx_params, alice_account.key).rawTransaction
+    raw_transaction = w3.eth.account.sign_transaction(trx_params, alice_account.key).raw_transaction
     trx_hash = w3.eth.send_raw_transaction(raw_transaction)
 
     receipt = w3.eth.wait_for_transaction_receipt(trx_hash)
@@ -193,8 +193,14 @@ def alice_creates_dutch_order():
 
 
 def bob_resolves_order(order, sig):
-    resolver = asyncio.run(OrderResolver.create(rpc_endpoint=ganache_endpoint, quoter_address=quoter_address))
-    resolved_order = asyncio.run(resolver.resolve(order, sig))
+    async def _resolve():
+        resolver = await OrderResolver.create(rpc_endpoint=ganache_endpoint, quoter_address=quoter_address)
+        try:
+            return await resolver.resolve(order, sig)
+        finally:
+            await resolver.close()
+
+    resolved_order = asyncio.run(_resolve())
     outputs = resolved_order[2]
     assert len(outputs) == 1
     output_token_address = outputs[0][0]

@@ -1,8 +1,6 @@
 from typing import (
     Any,
     cast,
-    Dict,
-    Optional,
 )
 
 from aiohttp import ClientSession
@@ -15,16 +13,16 @@ class UniswapXAPI:
         self.chain_id = chain_id
 
     @staticmethod
-    async def _get_orders(session: ClientSession, **params: str) -> Dict[str, Any]:
+    async def _get_orders(session: ClientSession, **params: str) -> dict[str, Any]:
         async with session.get(url=uniswapx_orders_endpoint, params=params) as response:
-            return cast(Dict[str, Any], await response.json())
+            return cast(dict[str, Any], await response.json())
 
     async def get_orders(
             self,
             order_status: str = "open",
             limit: int = 10,
-            session: Optional[ClientSession] = None,
-            **kwargs: str) -> Dict[str, Any]:
+            session: ClientSession | None = None,
+            **kwargs: str) -> dict[str, Any]:
         """
         Get orders from UniswapX API (https://api.uniswap.org/v2/orders)
         :param order_status: one of the following str: open, expired, error, cancelled, filled, insufficient-funds

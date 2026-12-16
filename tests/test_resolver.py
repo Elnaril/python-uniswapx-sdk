@@ -1,9 +1,9 @@
 import os
 
-from eth_utils import to_bytes
+from eth_typing.encoding import HexStr
+from eth_utils.conversions import to_bytes
 import pytest
 from web3 import AsyncWeb3
-from web3.types import HexStr
 
 from uniswapx_sdk.constants import order_quoter_address
 from uniswapx_sdk.exceptions import order_validation_exceptions
@@ -29,7 +29,7 @@ encoded_order_4 = HexStr("0x0000000000000000000000000000000000000000000000000000
 signature_4 = HexStr("0x04ff6b7dffc473ab3ad0d8635d1ce8fda152e3ef1786d66683edc84d49b5d0d072336c06dd04e17abd978a8737b78fbd7699694012c2378e8ffacad9b3ddde011c")  # noqa
 
 
-@pytest.mark.asyncio(scope="session")
+@pytest.mark.asyncio(loop_scope="session")
 @pytest.mark.parametrize(
     "encoded_order, signature, block_number, expected_resolved_order, expected_exception_cause",
     (
@@ -46,28 +46,34 @@ async def test_resolver(encoded_order, signature, block_number, expected_resolve
         rpc_endpoint=os.environ["RPC_ENDPOINT"],
         quoter_address=historical_order_quoter_address,
     )
-    if expected_exception_cause:
-        with pytest.raises(order_validation_exceptions[expected_exception_cause]):
-            _ = await resolver.resolve(encoded_order, signature, block_number)
-    else:
-        resolved_order = await resolver.resolve(encoded_order, signature, block_number)
-        assert expected_resolved_order == resolved_order
+    try:
+        if expected_exception_cause:
+            with pytest.raises(order_validation_exceptions[expected_exception_cause]):
+                _ = await resolver.resolve(encoded_order, signature, block_number)
+        else:
+            resolved_order = await resolver.resolve(encoded_order, signature, block_number)
+            assert expected_resolved_order == resolved_order
+    finally:
+        await resolver.close()
 
 
-@pytest.mark.asyncio(scope="session")
+@pytest.mark.asyncio(loop_scope="session")
 async def test_order_resolver_creation():
     resolver_1 = await OrderResolver.create(rpc_endpoint=os.environ["RPC_ENDPOINT"])
-    assert resolver_1._chain_id == 1
-    assert resolver_1._quoter.address == order_quoter_address
-
     resolver_2 = await OrderResolver.create(w3=AsyncWeb3(AsyncWeb3.AsyncHTTPProvider(os.environ["RPC_ENDPOINT"])))
-    assert resolver_2._chain_id == 1
-
     resolver_3 = await OrderResolver.create(
         rpc_endpoint=os.environ["RPC_ENDPOINT"],
         quoter_address=historical_order_quoter_address,
     )
-    assert resolver_3._quoter.address == historical_order_quoter_address
+    try:
+        assert resolver_1._chain_id == 1
+        assert resolver_1._quoter.address == order_quoter_address
+        assert resolver_2._chain_id == 1
+        assert resolver_3._quoter.address == historical_order_quoter_address
 
-    with pytest.raises(ValueError):
-        _ = await OrderResolver.create()
+        with pytest.raises(ValueError):
+            _ = await OrderResolver.create()
+    finally:
+        await resolver_1.close()
+        await resolver_2.close()
+        await resolver_3.close()

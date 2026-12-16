@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from dataclasses import (
     asdict,
     astuple,
@@ -5,25 +6,16 @@ from dataclasses import (
 )
 from random import randint
 import time
-from typing import (
-    Any,
-    Dict,
-    List,
-    Sequence,
-    Tuple,
-    Union,
-)
+from typing import Any
 
-from eth_abi import encode
+from eth_abi.abi import encode
 from eth_account.messages import (
     encode_typed_data,
     SignableMessage,
 )
+from eth_typing import ChecksumAddress
+from eth_typing.encoding import HexStr
 from web3 import Web3
-from web3.types import (
-    ChecksumAddress,
-    HexStr,
-)
 
 from uniswapx_sdk.constants import (
     _execute_function_selector,
@@ -37,11 +29,11 @@ from uniswapx_sdk.constants import permit2_domain_data
 
 @dataclass
 class ExclusiveDutchOrderInfo:
-    swapper: Union[ChecksumAddress, HexStr, str, bytes]
+    swapper: ChecksumAddress | HexStr | str | bytes
     nonce: int
     deadline: int
-    reactor: Union[ChecksumAddress, HexStr, str, bytes] = exclusive_dutch_order_reactor_address
-    validation_callback: Union[HexStr, ChecksumAddress, str] = "0x0000000000000000000000000000000000000000"
+    reactor: ChecksumAddress | HexStr | str | bytes = exclusive_dutch_order_reactor_address
+    validation_callback: HexStr | ChecksumAddress | str = "0x0000000000000000000000000000000000000000"
     validation_data: bytes = b""
 
     def __post_init__(self) -> None:
@@ -52,7 +44,7 @@ class ExclusiveDutchOrderInfo:
 
 @dataclass
 class ExclusiveDutchOrderInput:
-    token: Union[ChecksumAddress, HexStr, str, bytes]
+    token: ChecksumAddress | HexStr | str | bytes
     start_amount: int
     end_amount: int
 
@@ -62,7 +54,7 @@ class ExclusiveDutchOrderInput:
 
 @dataclass
 class ExclusiveDutchOrderOutput(ExclusiveDutchOrderInput):
-    recipient: Union[ChecksumAddress, HexStr, str, bytes]
+    recipient: ChecksumAddress | HexStr | str | bytes
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -77,7 +69,7 @@ class DecayTime:
 
 @dataclass
 class ExclusiveFiller:
-    filler: Union[ChecksumAddress, HexStr, str, bytes] = "0x0000000000000000000000000000000000000000"
+    filler: ChecksumAddress | HexStr | str | bytes = "0x0000000000000000000000000000000000000000"
     override_bps: int = 0
 
     def __post_init__(self) -> None:
@@ -105,7 +97,7 @@ class Encoder:
             self,
             chain_id: int,
             order_abi: Sequence[str],
-            permit2_address: Union[ChecksumAddress, HexStr, str] = default_permit2_address) -> None:
+            permit2_address: ChecksumAddress | HexStr | str = default_permit2_address) -> None:
         self.chain_id = chain_id
         self.order_abi = order_abi
         self.permit2_address = Web3.to_checksum_address(permit2_address)
@@ -113,7 +105,7 @@ class Encoder:
     def encode(self, args: Sequence[Any]) -> bytes:
         return encode(self.order_abi, args)
 
-    def create_signable_message(self, message_types: Dict[str, Any], message_data: Dict[str, Any]) -> SignableMessage:
+    def create_signable_message(self, message_types: dict[str, Any], message_data: dict[str, Any]) -> SignableMessage:
         domain_data = dict(permit2_domain_data)
         domain_data["chainId"] = self.chain_id
         domain_data["verifyingContract"] = self.permit2_address
@@ -139,7 +131,7 @@ class ExclusiveDutchOrderEncoder(Encoder):
             self,
             chain_id: int,
             order_abi: Sequence[str] = exclusive_dutch_order_abi,
-            permit2_address: Union[ChecksumAddress, HexStr, str] = default_permit2_address) -> None:
+            permit2_address: ChecksumAddress | HexStr | str = default_permit2_address) -> None:
         super().__init__(chain_id, order_abi, permit2_address)
 
     @staticmethod
@@ -147,9 +139,9 @@ class ExclusiveDutchOrderEncoder(Encoder):
             order_info: ExclusiveDutchOrderInfo,
             decay_time: DecayTime,
             dutch_input: ExclusiveDutchOrderInput,
-            dutch_outputs: Tuple[ExclusiveDutchOrderOutput, ...],
-            exclusive_filler: ExclusiveFiller) -> Tuple[Any, ...]:
-        args: List[Tuple[Any, ...]] = [(
+            dutch_outputs: tuple[ExclusiveDutchOrderOutput, ...],
+            exclusive_filler: ExclusiveFiller) -> tuple[Any, ...]:
+        args: list[tuple[Any, ...]] = [(
             order_info.reactor,
             order_info.swapper,
             order_info.nonce,
@@ -168,14 +160,14 @@ class ExclusiveDutchOrderEncoder(Encoder):
             order_info: ExclusiveDutchOrderInfo,
             decay_time: DecayTime,
             dutch_input: ExclusiveDutchOrderInput,
-            dutch_outputs: Tuple[ExclusiveDutchOrderOutput, ...],
-            exclusive_filler: ExclusiveFiller = ExclusiveFiller()) -> Tuple[bytes, SignableMessage]:
+            dutch_outputs: tuple[ExclusiveDutchOrderOutput, ...],
+            exclusive_filler: ExclusiveFiller = ExclusiveFiller()) -> tuple[bytes, SignableMessage]:
         """
         Encode the order and create the signable message to be signed.
         :param order_info: a valid instance of ExclusiveDutchOrderInfo
         :param decay_time: a valid instance of DecayTime
         :param dutch_input: a valid instance of ExclusiveDutchOrderInput
-        :param dutch_outputs: a valid instance of Tuple[ExclusiveDutchOrderOutput, ...]
+        :param dutch_outputs: a valid instance of tuple[ExclusiveDutchOrderOutput, ...]
         :param exclusive_filler: a valid instance of ExclusiveFiller
         :return: the encoded order as bytes and a SignableMessage ready to be signed
         """
@@ -189,8 +181,8 @@ class ExclusiveDutchOrderEncoder(Encoder):
             order_info: ExclusiveDutchOrderInfo,
             decay_time: DecayTime,
             dutch_input: ExclusiveDutchOrderInput,
-            dutch_outputs: Tuple[ExclusiveDutchOrderOutput, ...],
-            exclusive_filler: ExclusiveFiller) -> Dict[str, Any]:
+            dutch_outputs: tuple[ExclusiveDutchOrderOutput, ...],
+            exclusive_filler: ExclusiveFiller) -> dict[str, Any]:
 
         order_info_data = asdict(order_info)
         order_info_data["additionalValidationContract"] = order_info_data.pop("validation_callback")
@@ -220,7 +212,7 @@ class ExclusiveDutchOrderEncoder(Encoder):
             order_info: ExclusiveDutchOrderInfo,
             decay_time: DecayTime,
             dutch_input: ExclusiveDutchOrderInput,
-            dutch_outputs: Tuple[ExclusiveDutchOrderOutput, ...],
+            dutch_outputs: tuple[ExclusiveDutchOrderOutput, ...],
             exclusive_filler: ExclusiveFiller = ExclusiveFiller()) -> SignableMessage:
         witness_data = self._create_message_data(order_info, decay_time, dutch_input, dutch_outputs, exclusive_filler)
         message_data = {

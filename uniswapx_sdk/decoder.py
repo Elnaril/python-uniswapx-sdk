@@ -1,16 +1,10 @@
-from typing import (
-    Any,
-    Sequence,
-    Tuple,
-    Union,
-)
+from collections.abc import Sequence
+from typing import Any
 
-from eth_abi import decode
-from eth_utils import to_bytes
-from web3.types import (
-    HexBytes,
-    HexStr,
-)
+from eth_abi.abi import decode
+from eth_utils.conversions import to_bytes
+from eth_typing.encoding import HexStr
+from hexbytes import HexBytes
 
 from uniswapx_sdk.constants import exclusive_dutch_order_abi
 
@@ -19,7 +13,7 @@ class Decoder:
     def __init__(self, abi: Sequence[str]) -> None:
         self.abi = abi
 
-    def decode(self, encoded_order: Union[HexStr, HexBytes]) -> Tuple[Any, ...]:
+    def decode(self, encoded_order: HexStr | HexBytes) -> tuple[Any, ...]:
         """
         Decode UniswapX orders
         :param encoded_order: A UniswapX encoded order

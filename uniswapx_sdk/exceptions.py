@@ -1,9 +1,5 @@
-from typing import (
-    Any,
-    Dict,
-    Optional,
-    Union,
-)
+from collections.abc import Callable
+from typing import Any
 
 
 class UniswapXException(Exception):
@@ -16,48 +12,48 @@ class OrderValidationError(UniswapXException):
     """
     Base class for all order validation errors
     """
-    def __init__(self, info: str, message: Optional[str], data: Optional[Union[str, Dict[str, str]]]) -> None:
+    def __init__(self, info: str, message: str | None, data: str | dict[str, str] | None) -> None:
         self.info = info
         self.message = message
         self.data = data
 
 
 class InvalidSignatureError(OrderValidationError):
-    def __init__(self, message: Optional[str], data: Optional[Any]):
+    def __init__(self, message: str | None, data: Any):
         super().__init__(info="Invalid Signature", message=message, data=data)
 
 
 class NonceUsedError(OrderValidationError):
-    def __init__(self, message: Optional[str], data: Optional[Any]):
+    def __init__(self, message: str | None, data: Any):
         super().__init__(info="Invalid Nonce", message=message, data=data)
 
 
 class InvalidOrderFieldsError(OrderValidationError):
-    def __init__(self, message: Optional[str], data: Optional[Any]):
+    def __init__(self, message: str | None, data: Any):
         super().__init__(info="Invalid Order Fields", message=message, data=data)
 
 
 class ExpiredOrderError(OrderValidationError):
-    def __init__(self, message: Optional[str], data: Optional[Any]):
+    def __init__(self, message: str | None, data: Any):
         super().__init__(info="Expired Order", message=message, data=data)
 
 
 class ValidationFailedError(OrderValidationError):
-    def __init__(self, message: Optional[str], data: Optional[Any]):
+    def __init__(self, message: str | None, data: Any):
         super().__init__(info="Validation Failed", message=message, data=data)
 
 
 class ExclusivityPeriodError(OrderValidationError):
-    def __init__(self, message: Optional[str], data: Optional[Any]):
+    def __init__(self, message: str | None, data: Any):
         super().__init__(info="Exclusivity Period", message=message, data=data)
 
 
 class InsufficientFundsError(OrderValidationError):
-    def __init__(self, message: Optional[str], data: Optional[Any]):
+    def __init__(self, message: str | None, data: Any):
         super().__init__(info="Insufficient Funds", message=message, data=data)
 
 
-order_validation_exceptions = {
+order_validation_exceptions: dict[str | None, Callable[..., OrderValidationError]] = {
     "0x8baa579f": InvalidSignatureError,
     "0x815e1d64": InvalidSignatureError,
     "0x756688fe": NonceUsedError,
