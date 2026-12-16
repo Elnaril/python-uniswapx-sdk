@@ -1,0 +1,24 @@
+version: 2
+updates:
+  # Main project - check for Python dependencies normally
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+
+  # Integration tests folder - disable version updates to avoid obsolete dependency alerts
+  - package-ecosystem: "pip"
+    directory: "/integration_tests"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+
+  # GitHub Actions - keep the commit SHAs pinned in .github/workflows up to date
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    # Skip patch updates to reduce noise; major and minor updates are still raised.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-patch"]
