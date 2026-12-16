@@ -6,7 +6,7 @@
 [![Tests & Lint](https://github.com/Elnaril/python-uniswapx-sdk/actions/workflows/ci.yml/badge.svg)](https://github.com/Elnaril/python-uniswapx-sdk/actions/workflows/ci.yml)
 [![PyPI - Python Version](https://img.shields.io/pypi/pyversions/uniswapx-sdk)](https://pypi.org/project/python-uniswapx-sdk/)
 [![GitHub release (latest by date)](https://img.shields.io/github/v/release/Elnaril/python-uniswapx-sdk)](https://github.com/Elnaril/python-uniswapx-sdk/releases)
-[![PyPi Repository](https://img.shields.io/badge/repository-pipy.org-blue)](https://pypi.org/project/python-uniswapx-sdk/)
+[![PyPI Repository](https://img.shields.io/badge/repository-pypi.org-blue)](https://pypi.org/project/python-uniswapx-sdk/)
 [![GitHub](https://img.shields.io/github/license/Elnaril/python-uniswapx-sdk)](https://github.com/Elnaril/python-uniswapx-sdk/blob/master/LICENSE)
 
 #### Code Quality
@@ -19,6 +19,17 @@
 ---
 
 ## Release Notes
+### V0.0.3
+ - Python 3.10 to 3.15 support (Python 3.8 and 3.9 dropped)
+ - Python 3.10 typing and syntax modernization
+ - web3 >= 7.15.0, < 9.0.0 support with tox testing for web3 7.x and 8.x
+ - Ethereum mainnet default addresses and ABIs, with custom overrides for other chains
+ - Full OrderQuoter ABI
+ - OrderResolver.close() to disconnect the underlying provider
+ - Fixed pytest-asyncio deprecation warnings
+ - Migrated integration tests from Ganache to Anvil
+ - Updated CI workflows and pinned GitHub Actions versions
+ - Added Dependabot configuration
 ### V0.0.2
  - Exclusive Dutch Order Encoder
  - Reactor Execute Encoder
@@ -32,27 +43,27 @@
 ---
 
 ## Overview and Points of Attention
-This library is a Python SDK that can be used to easily interact with UniswapX ecosystem: Reactors, Quoter, API.
+This library is a Python SDK that can be used to easily interact with the UniswapX ecosystem: Reactors, Quoter, API.
 It's partially inspired by https://github.com/Uniswap/uniswapx-sdk
 
-⚠ This library has not been audited, so use at your own risk !
+⚠ This library has not been audited, so use at your own risk!
 
-⚠ The API currently exposed is very likely to change with the following versions: consider forcing the version.
+⚠ The API currently exposed is very likely to change in future versions: consider pinning the version.
 
-⚠ This project is a work in progress so not all features have already been implemented.
+⚠ This project is a work in progress so not all features have been implemented yet.
 
 ---
 
 ## Installation
 A good practice is to use [Python virtual environments](https://python.readthedocs.io/en/latest/library/venv.html), here is a [tutorial](https://www.freecodecamp.org/news/how-to-setup-virtual-environments-in-python/).
 
-The library can be pip installed from [pypi.org](https://pypi.org/project/uniswapx-sdk/) as usual:
+The library can be installed with pip from [PyPI](https://pypi.org/project/uniswapx-sdk/) as usual:
 
 ```bash
 # update pip to latest version if needed
 pip install -U pip
 
-# install the decoder from pypi.org
+# install the SDK from PyPI
 pip install uniswapx-sdk
 ```
 
@@ -60,11 +71,11 @@ pip install uniswapx-sdk
 
 ## Usage
 
-### How to encode an Exclusive Ducth Order
-First, you need to import the classes that will help you to structure the encoding, along with a function that will compute the order nonce: 
+### How to encode an Exclusive Dutch Order
+First, you need to import the classes that will help you to structure the encoding, along with a function that will compute the order nonce:
 ```python
 from uniswapx_sdk.encoder import (
-    DecayTime,    
+    DecayTime,
     ExclusiveDutchOrderInfo,
     ExclusiveDutchOrderInput,
     ExclusiveDutchOrderOutput,
@@ -79,7 +90,7 @@ order_info = ExclusiveDutchOrderInfo(
     reactor="0x6000da47483062a0d734ba3dc7576ce6a0b645c4",
     swapper="0x...",  # your account address
     nonce=get_nonce(),
-    deadline=deadline,  # Unix timestamp after which the order won't be valid any more.
+    deadline=deadline,  # Unix timestamp after which the order won't be valid anymore.
 )
 
 decay_time = DecayTime(start_timestamp, end_timestamp)
@@ -96,12 +107,12 @@ dutch_outputs = (
 )
 
 exclusive_filler = ExclusiveFiller(filler_address, bps)  # the exclusive filler if any with the override bps
-#  or exclusive_filler = ExclusiveFiller() if no exclusive filler
+# or exclusive_filler = ExclusiveFiller() if no exclusive filler
 ```
 
 And now you're ready to encode the order and sign it:
 ```python
-import ExclusiveDutchOrderEncoder
+from uniswapx_sdk.encoder import ExclusiveDutchOrderEncoder
 
 encoder = ExclusiveDutchOrderEncoder(chain_id)
 encoded_order, signable_message = encoder.encode_order(
@@ -115,17 +126,17 @@ signed_message = your_account.sign_message(signable_message)
 ```
 
 ### How to resolve/validate/quote an order
-Let's say you have en encoded `order` along with its signature `sig`. Resolving it is as simple as:
+Let's say you have an encoded `order` along with its signature `sig`. Resolving it is as simple as:
 
 ```python
 from uniswapx_sdk.resolver import OrderResolver
 
 resolver = await OrderResolver.create(rpc_endpoint="https://...")
-resolved_order = asyncio.run(resolver.resolve(order, sig))
+resolved_order = await resolver.resolve(order, sig)
 ```
 
 ### How to decode an order
-Let's say you have en encoded order. Decoding it is as simple as:
+Let's say you have an encoded order. Decoding it is as simple as:
 ```python
 from uniswapx_sdk.decoder import ExclusiveDutchOrderDecoder
 
@@ -142,7 +153,7 @@ orders = await api.get_orders(order_status)  # with order_status in open, expire
 ```
 
 ### How to fill an order
-Let's say you want to fill (execute) a dutch order. First you encode it as follows:
+Let's say you want to fill (execute) a Dutch order. First you encode it as follows:
 ```python
 from uniswapx_sdk.encoder import ExclusiveDutchOrderEncoder
 
