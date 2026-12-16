@@ -2,8 +2,8 @@ from collections.abc import Sequence
 from typing import Any
 
 from eth_abi.abi import decode
-from eth_utils.conversions import to_bytes
 from eth_typing.encoding import HexStr
+from eth_utils.conversions import to_bytes
 from hexbytes import HexBytes
 
 from uniswapx_sdk.constants import exclusive_dutch_order_abi
