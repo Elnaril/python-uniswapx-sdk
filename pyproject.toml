@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "uniswapx-sdk"
-version = "0.0.3"
+version = "0.1.0.dev0"
 authors = [
   { name="Elnaril", email="elnaril_dev@caramail.com" },
 ]
@@ -42,5 +42,4 @@ packages = ["uniswapx_sdk"]
 Homepage = "https://github.com/Elnaril/python-uniswapx-sdk"
 Documentation = "https://github.com/Elnaril/python-uniswapx-sdk/blob/master/README.md"
 "Bug Tracker" = "https://github.com/Elnaril/python-uniswapx-sdk/issues"
-Fiverr = "https://www.fiverr.com/freelancers/elnaril"
 "Buy Me A Coffee" = "https://www.buymeacoffee.com/elnaril"
