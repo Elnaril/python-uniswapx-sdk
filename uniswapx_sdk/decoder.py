@@ -6,7 +6,10 @@ from eth_typing.encoding import HexStr
 from eth_utils.conversions import to_bytes
 from hexbytes import HexBytes
 
-from uniswapx_sdk.constants import exclusive_dutch_order_abi
+from uniswapx_sdk.constants import (
+    exclusive_dutch_order_abi,
+    v2_dutch_order_abi,
+)
 
 
 class Decoder:
@@ -26,4 +29,9 @@ class Decoder:
 
 class ExclusiveDutchOrderDecoder(Decoder):
     def __init__(self, abi: Sequence[str] = exclusive_dutch_order_abi) -> None:
+        super().__init__(abi)
+
+
+class V2DutchOrderDecoder(Decoder):
+    def __init__(self, abi: Sequence[str] = v2_dutch_order_abi) -> None:
         super().__init__(abi)

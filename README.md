@@ -19,6 +19,11 @@
 ---
 
 ## Release Notes
+### V0.1.0
+ - V2 Dutch Order support (Ethereum mainnet): Encoder and Decoder
+ - Cosigner data and cosignature support
+ - V2 order hashing, signer/cosigner recovery, and local resolution
+ - V2 integration test
 ### V0.0.3
  - Python 3.10 to 3.15 support (Python 3.8 and 3.9 dropped)
  - Python 3.10 typing and syntax modernization
@@ -160,3 +165,117 @@ from uniswapx_sdk.encoder import ExclusiveDutchOrderEncoder
 encoded_input = ExclusiveDutchOrderEncoder.encode_execute(order, sig)  # where sig is the signature corresponding to the order
 ```
 Then you include the `encoded_input` in the transaction you sign and send to the Exclusive Dutch Order Reactor.
+
+### How to encode a V2 Dutch Order (Ethereum mainnet)
+First, import the V2 classes:
+```python
+from uniswapx_sdk.encoder import (
+    CosignerData,
+    V2DutchOrderEncoder,
+    V2DutchOrderInfo,
+    V2DutchOrderInput,
+    V2DutchOrderOutput,
+    get_nonce,
+)
+```
+
+Then instantiate the order:
+```python
+order_info = V2DutchOrderInfo(
+    swapper="0x...",  # your account address
+    nonce=get_nonce(),
+    deadline=deadline,  # Unix timestamp after which the order won't be valid anymore.
+    cosigner=cosigner_address,  # the trusted cosigner address
+    # reactor defaults to the Ethereum mainnet V2 Dutch Order Reactor
+)
+
+dutch_input = V2DutchOrderInput(in_token_address, start_amount_in_wei, end_amount_in_wei)
+
+dutch_outputs = (
+    V2DutchOrderOutput(
+        token=out_token_address,  # or '0x0000000000000000000000000000000000000000' for native coin
+        start_amount=start_amount_in_wei,
+        end_amount=end_amount_in_wei,
+        recipient=recipient_address,
+    ),
+)
+```
+
+Encode the unsigned order and sign the Permit2 witness message:
+```python
+encoder = V2DutchOrderEncoder(chain_id)
+encoded_order, signable_message = encoder.encode_order(order_info, dutch_input, dutch_outputs)
+signed_message = your_account.sign_message(signable_message)
+```
+
+You can also retrieve the EIP-712 data and recover the swapper:
+```python
+permit_data = encoder.permit_data(order_info, dutch_input, dutch_outputs)
+swapper = encoder.get_signer(order_info, dutch_input, dutch_outputs, signed_message.signature)
+```
+
+### How to cosign a V2 Dutch Order
+The cosigner fills the auction parameters and signs them:
+```python
+cosigner_data = CosignerData(
+    decay_start_time=decay_start_time,
+    decay_end_time=decay_end_time,
+    exclusive_filler=exclusive_filler_address,  # or '0x0000000000000000000000000000000000000000'
+    exclusivity_override_bps=override_bps,
+    input_override=input_override,  # 0 for no override
+    output_overrides=(output_override,),  # one value per output, 0 for no override
+)
+
+order_hash = encoder.order_hash(order_info, dutch_input, dutch_outputs)
+cosignature_hash = encoder.cosignature_hash(order_info, dutch_input, dutch_outputs, cosigner_data)
+# The cosigner signs the raw 32-byte digest (no EIP-191 prefix), matching the V2 reactor.
+cosignature = cosigner_account.unsafe_sign_hash(bytes.fromhex(cosignature_hash[2:])).signature
+
+encoded_cosigned_order, _ = encoder.encode_order(
+    order_info,
+    dutch_input,
+    dutch_outputs,
+    cosigner_data,
+    cosignature,
+)
+
+assert encoder.recover_cosigner(
+    order_info, dutch_input, dutch_outputs, cosigner_data, cosignature
+) == cosigner_address
+```
+
+### How to resolve a V2 Dutch Order
+You can resolve the order locally:
+```python
+resolved_order = encoder.resolve(
+    dutch_input,
+    dutch_outputs,
+    cosigner_data,
+    timestamp=block_timestamp,
+    filler=filler_address,  # optional, used for the exclusivity override
+)
+```
+`resolved_order` contains the decayed input and output amounts, with cosigner overrides and exclusivity override applied.
+
+You can also quote the order on-chain with the OrderQuoter:
+```python
+from uniswapx_sdk.resolver import OrderResolver
+
+resolver = await OrderResolver.create(rpc_endpoint="https://...")
+resolved_order = await resolver.resolve(encoded_cosigned_order, signed_message.signature)
+await resolver.close()
+```
+
+### How to decode a V2 Dutch Order
+```python
+from uniswapx_sdk.decoder import V2DutchOrderDecoder
+
+decoder = V2DutchOrderDecoder()
+decoded_order = decoder.decode(encoded_cosigned_order)
+```
+
+### How to fill a V2 Dutch Order
+```python
+encoded_input = V2DutchOrderEncoder.encode_execute(encoded_cosigned_order, signed_message.signature)
+```
+Then include `encoded_input` in the transaction you sign and send to the V2 Dutch Order Reactor (`0x00000011F84B9aa48e5f8aA8B9897600006289Be` on Ethereum mainnet).
