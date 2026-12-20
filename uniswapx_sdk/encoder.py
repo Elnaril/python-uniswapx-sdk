@@ -558,7 +558,10 @@ class V2DutchOrderEncoder(Encoder):
         :return: the recovered cosigner address
         """
         digest = bytes.fromhex(self.cosignature_hash(order_info, dutch_input, dutch_outputs, cosigner_data)[2:])
-        signature = keys.Signature(_to_bytes(cosignature))
+        cosignature_bytes = _to_bytes(cosignature)
+        if len(cosignature_bytes) == 65 and cosignature_bytes[64] >= 27:
+            cosignature_bytes = cosignature_bytes[:64] + bytes([cosignature_bytes[64] - 27])
+        signature = keys.Signature(cosignature_bytes)
         public_key = signature.recover_public_key_from_msg_hash(digest)
         return public_key.to_checksum_address()
 

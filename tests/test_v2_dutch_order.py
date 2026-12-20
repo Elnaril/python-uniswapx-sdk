@@ -117,6 +117,11 @@ def test_v2_recover_cosigner():
     digest = bytes.fromhex(encoder.cosignature_hash(order_info, dutch_input, dutch_outputs, cosigner_data)[2:])
     cosignature = COSIGNER_KEY.sign_msg_hash(digest).to_bytes()
     assert encoder.recover_cosigner(order_info, dutch_input, dutch_outputs, cosigner_data, cosignature) == COSIGNER
+    # Standard Ethereum signatures use v in {27, 28}
+    cosignature_v27 = cosignature[:64] + bytes([cosignature[64] + 27])
+    assert encoder.recover_cosigner(
+        order_info, dutch_input, dutch_outputs, cosigner_data, cosignature_v27
+    ) == COSIGNER
 
 
 def test_v2_resolve():

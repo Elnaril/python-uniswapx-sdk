@@ -208,6 +208,8 @@ def alice_creates_dutch_order():
     ) == alice_account.address
     cosignature_hash = encoder.cosignature_hash(order_info, dutch_input, dutch_outputs, cosigner_data)
     cosignature = cosigner_key.sign_msg_hash(bytes.fromhex(cosignature_hash[2:])).to_bytes()
+    # eth_keys returns v in {0, 1}; the reactor's ecrecover expects v in {27, 28}
+    cosignature = cosignature[:64] + bytes([cosignature[64] + 27])
     assert encoder.recover_cosigner(
         order_info,
         dutch_input,
