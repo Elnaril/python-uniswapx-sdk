@@ -12,7 +12,11 @@ class OrderValidationError(UniswapXException):
     """
     Base class for all order validation errors
     """
-    def __init__(self, info: str, message: str | None, data: str | dict[str, str] | None) -> None:
+    def __init__(
+            self,
+            info: str = "Unknown Error",
+            message: str | None = None,
+            data: str | dict[str, str] | None = None) -> None:
         self.info = info
         self.message = message
         self.data = data
@@ -21,6 +25,11 @@ class OrderValidationError(UniswapXException):
 class InvalidSignatureError(OrderValidationError):
     def __init__(self, message: str | None, data: Any):
         super().__init__(info="Invalid Signature", message=message, data=data)
+
+
+class InvalidCosignatureError(OrderValidationError):
+    def __init__(self, message: str | None, data: Any):
+        super().__init__(info="Invalid Cosignature", message=message, data=data)
 
 
 class NonceUsedError(OrderValidationError):
@@ -56,6 +65,9 @@ class InsufficientFundsError(OrderValidationError):
 order_validation_exceptions: dict[str | None, Callable[..., OrderValidationError]] = {
     "0x8baa579f": InvalidSignatureError,
     "0x815e1d64": InvalidSignatureError,
+    "0x4be6321b": InvalidSignatureError,  # InvalidSignatureLength() (Permit2)
+    "0xb0669cbc": InvalidSignatureError,  # InvalidContractSignature() (Permit2)
+    "0xd7815be1": InvalidCosignatureError,  # InvalidCosignature() (V2DutchOrderReactor)
     "0x756688fe": NonceUsedError,
     "0x302e5b7c": InvalidOrderFieldsError,
     "0x773a6187": InvalidOrderFieldsError,
@@ -64,7 +76,13 @@ order_validation_exceptions: dict[str | None, Callable[..., OrderValidationError
     "0x7c1f8113": InvalidOrderFieldsError,
     "0x43133453": InvalidOrderFieldsError,
     "0x48fee69c": InvalidOrderFieldsError,
+    "0xac9143e7": InvalidOrderFieldsError,  # InvalidCosignerInput() (V2DutchOrderReactor)
+    "0xa305df82": InvalidOrderFieldsError,  # InvalidCosignerOutput() (V2DutchOrderReactor)
+    "0xfff08303": InvalidOrderFieldsError,  # DuplicateFeeOutput(address)
+    "0x82e75656": InvalidOrderFieldsError,  # FeeTooLarge(address,uint256,address)
+    "0xeddf07f5": InvalidOrderFieldsError,  # InvalidFeeToken(address)
     "0x70f65caa": ExpiredOrderError,
+    "0xcd21db4f": ExpiredOrderError,  # SignatureExpired(uint256) (Permit2)
     "0xee3b3d4b": NonceUsedError,
     "0x0a0b0d79": ValidationFailedError,
     "0xb9ec1e96": ExclusivityPeriodError,

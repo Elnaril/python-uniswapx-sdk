@@ -87,7 +87,8 @@ class OrderResolver:
             )
             return resolved_order
         except ContractCustomError as e:
-            ExceptionClass = order_validation_exceptions.get(e.message, OrderValidationError)
+            selector = e.message[:10] if e.message else None
+            ExceptionClass = order_validation_exceptions.get(selector, OrderValidationError)
             raise ExceptionClass(message=e.message, data=e.data)
         except ContractLogicError as e:
             if e.message and "TRANSFER_FROM_FAILED" in e.message:
