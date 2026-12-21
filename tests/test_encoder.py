@@ -15,14 +15,17 @@ from uniswapx_sdk.constants import (
     permit2_address,
 )
 from uniswapx_sdk.encoder import (
-    DecayTime,
     ExclusiveDutchOrderEncoder,
+    get_deadline,
+    get_nonce,
+)
+from uniswapx_sdk.resolver import resolve_exclusive_dutch_order
+from uniswapx_sdk.types import (
+    DecayTime,
     ExclusiveDutchOrderInfo,
     ExclusiveDutchOrderInput,
     ExclusiveDutchOrderOutput,
     ExclusiveFiller,
-    get_deadline,
-    get_nonce,
 )
 
 
@@ -102,9 +105,8 @@ def test_exclusive_dutch_order_encoder(order, expected_args, expected_encoded_or
 
 
 def test_exclusive_dutch_order_resolve():
-    encoder = ExclusiveDutchOrderEncoder(1)
     # Before decay start: exclusivity override applies (1% rounded down)
-    assert encoder.resolve(*order_1, timestamp=1704283831) == {
+    assert resolve_exclusive_dutch_order(*order_1, timestamp=1704283831) == {
         "input": {"token": dutch_input_1.token, "amount": 11514000000},
         "outputs": [
             {"token": "0x0000000000000000000000000000000000000000", "amount": 5410845801628828754},
@@ -112,7 +114,7 @@ def test_exclusive_dutch_order_resolve():
         ],
     }
     # At decay start: still in the exclusivity window
-    assert encoder.resolve(*order_1, timestamp=1704283832) == {
+    assert resolve_exclusive_dutch_order(*order_1, timestamp=1704283832) == {
         "input": {"token": dutch_input_1.token, "amount": 11514000000},
         "outputs": [
             {"token": "0x0000000000000000000000000000000000000000", "amount": 5410845801628828754},
@@ -120,7 +122,7 @@ def test_exclusive_dutch_order_resolve():
         ],
     }
     # Mid decay: no exclusivity override
-    assert encoder.resolve(*order_1, timestamp=1704283892) == {
+    assert resolve_exclusive_dutch_order(*order_1, timestamp=1704283892) == {
         "input": {"token": dutch_input_1.token, "amount": 11514000000},
         "outputs": [
             {"token": "0x0000000000000000000000000000000000000000", "amount": 5243413259602343143},
@@ -128,14 +130,14 @@ def test_exclusive_dutch_order_resolve():
         ],
     }
     # At and after decay end
-    assert encoder.resolve(*order_1, timestamp=1704283952) == {
+    assert resolve_exclusive_dutch_order(*order_1, timestamp=1704283952) == {
         "input": {"token": dutch_input_1.token, "amount": 11514000000},
         "outputs": [
             {"token": "0x0000000000000000000000000000000000000000", "amount": 5129553448285053856},
             {"token": "0x0000000000000000000000000000000000000000", "amount": 7705889005936485},
         ],
     }
-    assert encoder.resolve(*order_1, timestamp=1704283953) == {
+    assert resolve_exclusive_dutch_order(*order_1, timestamp=1704283953) == {
         "input": {"token": dutch_input_1.token, "amount": 11514000000},
         "outputs": [
             {"token": "0x0000000000000000000000000000000000000000", "amount": 5129553448285053856},
@@ -145,9 +147,8 @@ def test_exclusive_dutch_order_resolve():
 
 
 def test_exclusive_dutch_order_resolve_exclusive_filler():
-    encoder = ExclusiveDutchOrderEncoder(1)
     # The exclusive filler gets the undecayed start amounts during the exclusivity window
-    assert encoder.resolve(*order_1, timestamp=1704283831, filler=exclusive_filler_1.filler) == {
+    assert resolve_exclusive_dutch_order(*order_1, timestamp=1704283831, filler=exclusive_filler_1.filler) == {
         "input": {"token": dutch_input_1.token, "amount": 11514000000},
         "outputs": [
             {"token": "0x0000000000000000000000000000000000000000", "amount": 5357273070919632430},
@@ -157,7 +158,7 @@ def test_exclusive_dutch_order_resolve_exclusive_filler():
     # Strict exclusivity: a non-exclusive filler cannot fill during the exclusivity window
     strict_exclusive_filler = ExclusiveFiller(exclusive_filler_1.filler, 0)
     with pytest.raises(ValueError, match="NoExclusiveOverride"):
-        encoder.resolve(
+        resolve_exclusive_dutch_order(
             order_info_1,
             decay_time_1,
             dutch_input_1,
@@ -168,7 +169,6 @@ def test_exclusive_dutch_order_resolve_exclusive_filler():
 
 
 def test_exclusive_dutch_order_resolve_validation():
-    encoder = ExclusiveDutchOrderEncoder(1)
     # Deadline before decay end
     short_deadline_order_info = ExclusiveDutchOrderInfo(
         swapper=order_info_1.swapper,
@@ -176,7 +176,7 @@ def test_exclusive_dutch_order_resolve_validation():
         deadline=decay_time_1.decay_end_time - 1,
     )
     with pytest.raises(ValueError, match="DeadlineBeforeEndTime"):
-        encoder.resolve(
+        resolve_exclusive_dutch_order(
             short_deadline_order_info,
             decay_time_1,
             dutch_input_1,
@@ -187,7 +187,7 @@ def test_exclusive_dutch_order_resolve_validation():
     # Input and output decay
     decaying_input = ExclusiveDutchOrderInput(dutch_input_1.token, 1000, 2000)
     with pytest.raises(ValueError, match="InputAndOutputDecay"):
-        encoder.resolve(
+        resolve_exclusive_dutch_order(
             order_info_1,
             decay_time_1,
             decaying_input,
@@ -200,7 +200,7 @@ def test_exclusive_dutch_order_resolve_validation():
         "0x0000000000000000000000000000000000000000", 1000, 1000, order_info_1.swapper
     )
     with pytest.raises(ValueError, match="IncorrectAmounts"):
-        encoder.resolve(
+        resolve_exclusive_dutch_order(
             order_info_1,
             decay_time_1,
             ExclusiveDutchOrderInput(dutch_input_1.token, 2000, 1000),
@@ -210,7 +210,7 @@ def test_exclusive_dutch_order_resolve_validation():
         )
     # Incorrect output amounts (output start < end)
     with pytest.raises(ValueError, match="IncorrectAmounts"):
-        encoder.resolve(
+        resolve_exclusive_dutch_order(
             order_info_1,
             decay_time_1,
             dutch_input_1,
@@ -222,7 +222,7 @@ def test_exclusive_dutch_order_resolve_validation():
         )
     # End time before start time
     with pytest.raises(ValueError, match="OrderEndTimeBeforeStartTime"):
-        encoder.resolve(
+        resolve_exclusive_dutch_order(
             order_info_1,
             DecayTime(decay_time_1.decay_end_time, decay_time_1.decay_start_time),
             dutch_input_1,

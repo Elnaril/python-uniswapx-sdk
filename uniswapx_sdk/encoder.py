@@ -2,7 +2,6 @@ from collections.abc import Sequence
 from dataclasses import (
     asdict,
     astuple,
-    dataclass,
 )
 from random import randint
 import time
@@ -29,7 +28,6 @@ from uniswapx_sdk.constants import (
     _execute_function_selector,
     cosigner_data_abi,
     exclusive_dutch_order_abi,
-    exclusive_dutch_order_reactor_address,
     exclusive_dutch_order_types,
 )
 from uniswapx_sdk.constants import permit2_address as default_permit2_address
@@ -38,60 +36,20 @@ from uniswapx_sdk.constants import (
     v2_dutch_order_abi,
     v2_dutch_order_info_type_hash,
     v2_dutch_order_output_type_hash,
-    v2_dutch_order_reactor_address,
     v2_dutch_order_type_hash,
     v2_dutch_order_types,
-    zero_address,
 )
-
-
-@dataclass
-class ExclusiveDutchOrderInfo:
-    swapper: ChecksumAddress | HexStr | str | bytes
-    nonce: int
-    deadline: int
-    reactor: ChecksumAddress | HexStr | str | bytes = exclusive_dutch_order_reactor_address
-    validation_callback: HexStr | ChecksumAddress | str = zero_address
-    validation_data: bytes = b""
-
-    def __post_init__(self) -> None:
-        self.reactor = Web3.to_checksum_address(self.reactor)
-        self.swapper = Web3.to_checksum_address(self.swapper)
-        self.validation_callback = Web3.to_checksum_address(self.validation_callback)
-
-
-@dataclass
-class ExclusiveDutchOrderInput:
-    token: ChecksumAddress | HexStr | str | bytes
-    start_amount: int
-    end_amount: int
-
-    def __post_init__(self) -> None:
-        self.token = Web3.to_checksum_address(self.token)
-
-
-@dataclass
-class ExclusiveDutchOrderOutput(ExclusiveDutchOrderInput):
-    recipient: ChecksumAddress | HexStr | str | bytes
-
-    def __post_init__(self) -> None:
-        super().__post_init__()
-        self.recipient = Web3.to_checksum_address(self.recipient)
-
-
-@dataclass(frozen=True)
-class DecayTime:
-    decay_start_time: int
-    decay_end_time: int
-
-
-@dataclass
-class ExclusiveFiller:
-    filler: ChecksumAddress | HexStr | str | bytes = zero_address
-    override_bps: int = 0
-
-    def __post_init__(self) -> None:
-        self.filler = Web3.to_checksum_address(self.filler)
+from uniswapx_sdk.types import (
+    CosignerData,
+    DecayTime,
+    ExclusiveDutchOrderInfo,
+    ExclusiveDutchOrderInput,
+    ExclusiveDutchOrderOutput,
+    ExclusiveFiller,
+    V2DutchOrderInfo,
+    V2DutchOrderInput,
+    V2DutchOrderOutput,
+)
 
 
 def get_deadline(duration: int = 10 * 60) -> int:
@@ -108,33 +66,6 @@ def get_nonce() -> int:
     :return: nonce used to build orders
     """
     return time.time_ns() * 10**58 + randint(10**57, 10**58-1)
-
-
-def get_decayed_amount(
-        start_amount: int,
-        end_amount: int,
-        decay_start_time: int,
-        decay_end_time: int,
-        at_time: int) -> int:
-    """
-    Compute the linearly decayed amount at a given time.
-    """
-    if start_amount == end_amount:
-        return start_amount
-    if decay_end_time < decay_start_time:
-        raise ValueError("EndTimeBeforeStartTime")
-    if decay_end_time <= at_time:
-        return end_amount
-    if decay_start_time >= at_time:
-        return start_amount
-    duration = decay_end_time - decay_start_time
-    elapsed = at_time - decay_start_time
-    if start_amount > end_amount:
-        decay = (start_amount - end_amount) * elapsed // duration
-        return start_amount - decay
-    else:
-        decay = (end_amount - start_amount) * elapsed // duration
-        return start_amount + decay
 
 
 class Encoder:
@@ -271,136 +202,6 @@ class ExclusiveDutchOrderEncoder(Encoder):
             "witness": witness_data
         }
         return self.create_signable_message(exclusive_dutch_order_types, message_data)
-
-    def resolve(
-            self,
-            order_info: ExclusiveDutchOrderInfo,
-            decay_time: DecayTime,
-            dutch_input: ExclusiveDutchOrderInput,
-            dutch_outputs: tuple[ExclusiveDutchOrderOutput, ...],
-            exclusive_filler: ExclusiveFiller,
-            timestamp: int,
-            filler: ChecksumAddress | HexStr | str | None = None) -> dict[str, Any]:
-        """
-        Resolve the order amounts locally at a given timestamp.
-        Applies linear decay and the exclusivity override, matching the reactor's resolution behavior.
-        :param order_info: a valid instance of ExclusiveDutchOrderInfo
-        :param decay_time: a valid instance of DecayTime
-        :param dutch_input: a valid instance of ExclusiveDutchOrderInput
-        :param dutch_outputs: a valid instance of tuple[ExclusiveDutchOrderOutput, ...]
-        :param exclusive_filler: a valid instance of ExclusiveFiller
-        :param timestamp: the timestamp at which to resolve the order
-        :param filler: optional filler address, used for the exclusivity override
-        :return: a dict with the resolved input and outputs
-        """
-        if order_info.deadline < decay_time.decay_end_time:
-            raise ValueError("DeadlineBeforeEndTime")
-        if decay_time.decay_end_time < decay_time.decay_start_time:
-            raise ValueError("OrderEndTimeBeforeStartTime")
-        if dutch_input.start_amount != dutch_input.end_amount:
-            for output in dutch_outputs:
-                if output.start_amount != output.end_amount:
-                    raise ValueError("InputAndOutputDecay")
-        if dutch_input.start_amount > dutch_input.end_amount:
-            raise ValueError("IncorrectAmounts")
-
-        input_amount = get_decayed_amount(
-            dutch_input.start_amount,
-            dutch_input.end_amount,
-            decay_time.decay_start_time,
-            decay_time.decay_end_time,
-            timestamp,
-        )
-        outputs: list[dict[str, Any]] = []
-        for output in dutch_outputs:
-            if output.start_amount < output.end_amount:
-                raise ValueError("IncorrectAmounts")
-            amount = get_decayed_amount(
-                output.start_amount,
-                output.end_amount,
-                decay_time.decay_start_time,
-                decay_time.decay_end_time,
-                timestamp,
-            )
-            outputs.append({"token": output.token, "amount": amount})
-
-        exclusive_filler_address = exclusive_filler.filler
-        if exclusive_filler_address != zero_address and timestamp <= decay_time.decay_start_time:
-            filler_address = Web3.to_checksum_address(filler) if filler is not None else None
-            if filler_address != exclusive_filler_address:
-                if exclusive_filler.override_bps == 0:
-                    raise ValueError("NoExclusiveOverride")
-                for resolved_output in outputs:
-                    resolved_output["amount"] = (
-                        resolved_output["amount"] * (10000 + exclusive_filler.override_bps)
-                    ) // 10000
-
-        return {
-            "input": {"token": dutch_input.token, "amount": input_amount},
-            "outputs": outputs,
-        }
-
-
-@dataclass
-class V2DutchOrderInfo:
-    """
-    Generic V2 Dutch order information, including the trusted cosigner address.
-    """
-    swapper: ChecksumAddress | HexStr | str | bytes
-    nonce: int
-    deadline: int
-    cosigner: ChecksumAddress | HexStr | str | bytes
-    reactor: ChecksumAddress | HexStr | str | bytes = v2_dutch_order_reactor_address
-    validation_callback: HexStr | ChecksumAddress | str = zero_address
-    validation_data: bytes = b""
-
-    def __post_init__(self) -> None:
-        self.reactor = Web3.to_checksum_address(self.reactor)
-        self.swapper = Web3.to_checksum_address(self.swapper)
-        self.cosigner = Web3.to_checksum_address(self.cosigner)
-        self.validation_callback = Web3.to_checksum_address(self.validation_callback)
-
-
-@dataclass
-class V2DutchOrderInput:
-    """
-    V2 Dutch order input token and its start/end decay amounts.
-    """
-    token: ChecksumAddress | HexStr | str | bytes
-    start_amount: int
-    end_amount: int
-
-    def __post_init__(self) -> None:
-        self.token = Web3.to_checksum_address(self.token)
-
-
-@dataclass
-class V2DutchOrderOutput(V2DutchOrderInput):
-    """
-    V2 Dutch order output token, its start/end decay amounts, and its recipient.
-    """
-    recipient: ChecksumAddress | HexStr | str | bytes
-
-    def __post_init__(self) -> None:
-        super().__post_init__()
-        self.recipient = Web3.to_checksum_address(self.recipient)
-
-
-@dataclass
-class CosignerData:
-    """
-    Auction parameters signed by the cosigner for a V2 Dutch order.
-    """
-    decay_start_time: int
-    decay_end_time: int
-    exclusive_filler: ChecksumAddress | HexStr | str | bytes = zero_address
-    exclusivity_override_bps: int = 0
-    input_override: int = 0
-    output_overrides: tuple[int, ...] = (0,)
-
-    def __post_init__(self) -> None:
-        self.exclusive_filler = Web3.to_checksum_address(self.exclusive_filler)
-        self.output_overrides = tuple(self.output_overrides)
 
 
 def _to_bytes(value: bytes | HexStr | HexBytes) -> bytes:
@@ -634,66 +435,3 @@ class V2DutchOrderEncoder(Encoder):
         signature = keys.Signature(cosignature_bytes)
         public_key = signature.recover_public_key_from_msg_hash(digest)
         return public_key.to_checksum_address()
-
-    def resolve(
-            self,
-            dutch_input: V2DutchOrderInput,
-            dutch_outputs: tuple[V2DutchOrderOutput, ...],
-            cosigner_data: CosignerData,
-            timestamp: int,
-            filler: ChecksumAddress | HexStr | str | None = None) -> dict[str, Any]:
-        """
-        Resolve the order amounts locally at a given timestamp.
-        Applies cosigner overrides, linear decay, and the exclusivity override.
-        This is a local pricing calculation only; it does not validate the order.
-        :param dutch_input: a valid instance of V2DutchOrderInput
-        :param dutch_outputs: a valid instance of tuple[V2DutchOrderOutput, ...]
-        :param cosigner_data: the cosigner data to apply
-        :param timestamp: the timestamp at which to resolve the order
-        :param filler: optional filler address, used for the exclusivity override
-        :return: a dict with the resolved input and outputs
-        """
-        if cosigner_data.input_override != 0 and cosigner_data.input_override > dutch_input.start_amount:
-            raise ValueError("InvalidCosignerInput")
-        if len(cosigner_data.output_overrides) != len(dutch_outputs):
-            raise ValueError("InvalidCosignerOutput")
-        for output, override in zip(dutch_outputs, cosigner_data.output_overrides):
-            if override != 0 and override < output.start_amount:
-                raise ValueError("InvalidCosignerOutput")
-
-        input_start = cosigner_data.input_override or dutch_input.start_amount
-        input_amount = get_decayed_amount(
-            input_start,
-            dutch_input.end_amount,
-            cosigner_data.decay_start_time,
-            cosigner_data.decay_end_time,
-            timestamp,
-        )
-
-        outputs: list[dict[str, Any]] = []
-        for output, override in zip(dutch_outputs, cosigner_data.output_overrides):
-            start_amount = override or output.start_amount
-            amount = get_decayed_amount(
-                start_amount,
-                output.end_amount,
-                cosigner_data.decay_start_time,
-                cosigner_data.decay_end_time,
-                timestamp,
-            )
-            outputs.append({"token": output.token, "amount": amount})
-
-        exclusive_filler = cosigner_data.exclusive_filler
-        if exclusive_filler != zero_address and timestamp <= cosigner_data.decay_start_time:
-            filler_address = Web3.to_checksum_address(filler) if filler is not None else None
-            if filler_address != exclusive_filler:
-                if cosigner_data.exclusivity_override_bps == 0:
-                    raise ValueError("NoExclusiveOverride")
-                for resolved_output in outputs:
-                    resolved_output["amount"] = (
-                        resolved_output["amount"] * (10000 + cosigner_data.exclusivity_override_bps) + 9999
-                    ) // 10000
-
-        return {
-            "input": {"token": dutch_input.token, "amount": input_amount},
-            "outputs": outputs,
-        }

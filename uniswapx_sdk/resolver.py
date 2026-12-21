@@ -7,6 +7,7 @@ from hexbytes import HexBytes
 from web3 import (
     AsyncHTTPProvider,
     AsyncWeb3,
+    Web3,
 )
 from web3.exceptions import (
     ContractCustomError,
@@ -16,10 +17,179 @@ from web3.types import BlockIdentifier
 
 from uniswapx_sdk.constants import order_quoter_abi
 from uniswapx_sdk.constants import order_quoter_address as default_order_quoter_address
+from uniswapx_sdk.constants import zero_address
 from uniswapx_sdk.exceptions import (
     order_validation_exceptions,
     OrderValidationError,
 )
+from uniswapx_sdk.types import (
+    CosignerData,
+    DecayTime,
+    ExclusiveDutchOrderInfo,
+    ExclusiveDutchOrderInput,
+    ExclusiveDutchOrderOutput,
+    ExclusiveFiller,
+    V2DutchOrderInput,
+    V2DutchOrderOutput,
+)
+
+
+def get_decayed_amount(
+        start_amount: int,
+        end_amount: int,
+        decay_start_time: int,
+        decay_end_time: int,
+        at_time: int) -> int:
+    """
+    Compute the linearly decayed amount at a given time.
+    """
+    if start_amount == end_amount:
+        return start_amount
+    if decay_end_time < decay_start_time:
+        raise ValueError("EndTimeBeforeStartTime")
+    if decay_end_time <= at_time:
+        return end_amount
+    if decay_start_time >= at_time:
+        return start_amount
+    duration = decay_end_time - decay_start_time
+    elapsed = at_time - decay_start_time
+    if start_amount > end_amount:
+        decay = (start_amount - end_amount) * elapsed // duration
+        return start_amount - decay
+    else:
+        decay = (end_amount - start_amount) * elapsed // duration
+        return start_amount + decay
+
+
+def resolve_exclusive_dutch_order(
+        order_info: ExclusiveDutchOrderInfo,
+        decay_time: DecayTime,
+        dutch_input: ExclusiveDutchOrderInput,
+        dutch_outputs: tuple[ExclusiveDutchOrderOutput, ...],
+        exclusive_filler: ExclusiveFiller,
+        timestamp: int,
+        filler: ChecksumAddress | HexStr | str | None = None) -> dict[str, Any]:
+    """
+    Resolve the order amounts locally at a given timestamp.
+    Applies linear decay and the exclusivity override, matching the reactor's resolution behavior.
+    :param order_info: a valid instance of ExclusiveDutchOrderInfo
+    :param decay_time: a valid instance of DecayTime
+    :param dutch_input: a valid instance of ExclusiveDutchOrderInput
+    :param dutch_outputs: a valid instance of tuple[ExclusiveDutchOrderOutput, ...]
+    :param exclusive_filler: a valid instance of ExclusiveFiller
+    :param timestamp: the timestamp at which to resolve the order
+    :param filler: optional filler address, used for the exclusivity override
+    :return: a dict with the resolved input and outputs
+    """
+    if order_info.deadline < decay_time.decay_end_time:
+        raise ValueError("DeadlineBeforeEndTime")
+    if decay_time.decay_end_time < decay_time.decay_start_time:
+        raise ValueError("OrderEndTimeBeforeStartTime")
+    if dutch_input.start_amount != dutch_input.end_amount:
+        for output in dutch_outputs:
+            if output.start_amount != output.end_amount:
+                raise ValueError("InputAndOutputDecay")
+    if dutch_input.start_amount > dutch_input.end_amount:
+        raise ValueError("IncorrectAmounts")
+
+    input_amount = get_decayed_amount(
+        dutch_input.start_amount,
+        dutch_input.end_amount,
+        decay_time.decay_start_time,
+        decay_time.decay_end_time,
+        timestamp,
+    )
+    outputs: list[dict[str, Any]] = []
+    for output in dutch_outputs:
+        if output.start_amount < output.end_amount:
+            raise ValueError("IncorrectAmounts")
+        amount = get_decayed_amount(
+            output.start_amount,
+            output.end_amount,
+            decay_time.decay_start_time,
+            decay_time.decay_end_time,
+            timestamp,
+        )
+        outputs.append({"token": output.token, "amount": amount})
+
+    exclusive_filler_address = exclusive_filler.filler
+    if exclusive_filler_address != zero_address and timestamp <= decay_time.decay_start_time:
+        filler_address = Web3.to_checksum_address(filler) if filler is not None else None
+        if filler_address != exclusive_filler_address:
+            if exclusive_filler.override_bps == 0:
+                raise ValueError("NoExclusiveOverride")
+            for resolved_output in outputs:
+                resolved_output["amount"] = (
+                    resolved_output["amount"] * (10000 + exclusive_filler.override_bps)
+                ) // 10000
+
+    return {
+        "input": {"token": dutch_input.token, "amount": input_amount},
+        "outputs": outputs,
+    }
+
+
+def resolve_v2_dutch_order(
+        dutch_input: V2DutchOrderInput,
+        dutch_outputs: tuple[V2DutchOrderOutput, ...],
+        cosigner_data: CosignerData,
+        timestamp: int,
+        filler: ChecksumAddress | HexStr | str | None = None) -> dict[str, Any]:
+    """
+    Resolve the order amounts locally at a given timestamp.
+    Applies cosigner overrides, linear decay, and the exclusivity override.
+    This is a local pricing calculation only; it does not validate the order.
+    :param dutch_input: a valid instance of V2DutchOrderInput
+    :param dutch_outputs: a valid instance of tuple[V2DutchOrderOutput, ...]
+    :param cosigner_data: the cosigner data to apply
+    :param timestamp: the timestamp at which to resolve the order
+    :param filler: optional filler address, used for the exclusivity override
+    :return: a dict with the resolved input and outputs
+    """
+    if cosigner_data.input_override != 0 and cosigner_data.input_override > dutch_input.start_amount:
+        raise ValueError("InvalidCosignerInput")
+    if len(cosigner_data.output_overrides) != len(dutch_outputs):
+        raise ValueError("InvalidCosignerOutput")
+    for output, override in zip(dutch_outputs, cosigner_data.output_overrides):
+        if override != 0 and override < output.start_amount:
+            raise ValueError("InvalidCosignerOutput")
+
+    input_start = cosigner_data.input_override or dutch_input.start_amount
+    input_amount = get_decayed_amount(
+        input_start,
+        dutch_input.end_amount,
+        cosigner_data.decay_start_time,
+        cosigner_data.decay_end_time,
+        timestamp,
+    )
+
+    outputs: list[dict[str, Any]] = []
+    for output, override in zip(dutch_outputs, cosigner_data.output_overrides):
+        start_amount = override or output.start_amount
+        amount = get_decayed_amount(
+            start_amount,
+            output.end_amount,
+            cosigner_data.decay_start_time,
+            cosigner_data.decay_end_time,
+            timestamp,
+        )
+        outputs.append({"token": output.token, "amount": amount})
+
+    exclusive_filler = cosigner_data.exclusive_filler
+    if exclusive_filler != zero_address and timestamp <= cosigner_data.decay_start_time:
+        filler_address = Web3.to_checksum_address(filler) if filler is not None else None
+        if filler_address != exclusive_filler:
+            if cosigner_data.exclusivity_override_bps == 0:
+                raise ValueError("NoExclusiveOverride")
+            for resolved_output in outputs:
+                resolved_output["amount"] = (
+                    resolved_output["amount"] * (10000 + cosigner_data.exclusivity_override_bps) + 9999
+                ) // 10000
+
+    return {
+        "input": {"token": dutch_input.token, "amount": input_amount},
+        "outputs": outputs,
+    }
 
 
 class OrderResolver:

@@ -2,7 +2,7 @@ from eth_utils import keccak
 import pytest
 from web3 import Account
 
-from uniswapx_sdk.encoder import (
+from uniswapx_sdk.types import (
     DecayTime,
     ExclusiveDutchOrderInfo,
     ExclusiveDutchOrderInput,

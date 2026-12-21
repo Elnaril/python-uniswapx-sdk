@@ -23,6 +23,7 @@
  - V2 Dutch Order support (Ethereum mainnet): Encoder and Decoder
  - Cosigner data and cosignature support
  - V2 order hashing, signer/cosigner recovery, and local resolution
+ - Exclusive Dutch Order local resolution (`resolve_exclusive_dutch_order`)
  - V2 integration test
 ### V0.0.3
  - Python 3.10 to 3.15 support (Python 3.8 and 3.9 dropped)
@@ -79,13 +80,13 @@ pip install uniswapx-sdk
 ### How to encode an Exclusive Dutch Order
 First, you need to import the classes that will help you to structure the encoding, along with a function that will compute the order nonce:
 ```python
-from uniswapx_sdk.encoder import (
+from uniswapx_sdk.encoder import get_nonce
+from uniswapx_sdk.types import (
     DecayTime,
     ExclusiveDutchOrderInfo,
     ExclusiveDutchOrderInput,
     ExclusiveDutchOrderOutput,
     ExclusiveFiller,
-    get_nonce,
 )
 ```
 
@@ -140,6 +141,23 @@ resolver = await OrderResolver.create(rpc_endpoint="https://...")
 resolved_order = await resolver.resolve(order, sig)
 ```
 
+### How to resolve an Exclusive Dutch Order locally
+You can also resolve the order locally, without calling the OrderQuoter:
+```python
+from uniswapx_sdk.resolver import resolve_exclusive_dutch_order
+
+resolved_order = resolve_exclusive_dutch_order(
+    order_info,
+    decay_time,
+    dutch_input,
+    dutch_outputs,
+    exclusive_filler,
+    timestamp=block_timestamp,
+    filler=filler_address,  # optional, used for the exclusivity override
+)
+```
+`resolved_order` contains the decayed input and output amounts, with the exclusivity override applied, matching the reactor's resolution behavior.
+
 ### How to decode an order
 Let's say you have an encoded order. Decoding it is as simple as:
 ```python
@@ -170,12 +188,14 @@ Then you include the `encoded_input` in the transaction you sign and send to the
 First, import the V2 classes:
 ```python
 from uniswapx_sdk.encoder import (
-    CosignerData,
     V2DutchOrderEncoder,
+    get_nonce,
+)
+from uniswapx_sdk.types import (
+    CosignerData,
     V2DutchOrderInfo,
     V2DutchOrderInput,
     V2DutchOrderOutput,
-    get_nonce,
 )
 ```
 
@@ -247,7 +267,9 @@ assert encoder.recover_cosigner(
 ### How to resolve a V2 Dutch Order
 You can resolve the order locally:
 ```python
-resolved_order = encoder.resolve(
+from uniswapx_sdk.resolver import resolve_v2_dutch_order
+
+resolved_order = resolve_v2_dutch_order(
     dutch_input,
     dutch_outputs,
     cosigner_data,
@@ -255,7 +277,7 @@ resolved_order = encoder.resolve(
     filler=filler_address,  # optional, used for the exclusivity override
 )
 ```
-`resolved_order` contains the decayed input and output amounts, with cosigner overrides and exclusivity override applied.
+`resolved_order` contains the decayed input and output amounts, with cosigner overrides and exclusivity override applied. This is a local pricing calculation only; it does not validate the order.
 
 You can also quote the order on-chain with the OrderQuoter:
 ```python

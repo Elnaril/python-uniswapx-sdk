@@ -1,0 +1,122 @@
+from dataclasses import dataclass
+
+from eth_typing import ChecksumAddress
+from eth_typing.encoding import HexStr
+from web3 import Web3
+
+from uniswapx_sdk.constants import (
+    exclusive_dutch_order_reactor_address,
+    v2_dutch_order_reactor_address,
+    zero_address,
+)
+
+
+@dataclass
+class ExclusiveDutchOrderInfo:
+    swapper: ChecksumAddress | HexStr | str | bytes
+    nonce: int
+    deadline: int
+    reactor: ChecksumAddress | HexStr | str | bytes = exclusive_dutch_order_reactor_address
+    validation_callback: HexStr | ChecksumAddress | str = zero_address
+    validation_data: bytes = b""
+
+    def __post_init__(self) -> None:
+        self.reactor = Web3.to_checksum_address(self.reactor)
+        self.swapper = Web3.to_checksum_address(self.swapper)
+        self.validation_callback = Web3.to_checksum_address(self.validation_callback)
+
+
+@dataclass
+class ExclusiveDutchOrderInput:
+    token: ChecksumAddress | HexStr | str | bytes
+    start_amount: int
+    end_amount: int
+
+    def __post_init__(self) -> None:
+        self.token = Web3.to_checksum_address(self.token)
+
+
+@dataclass
+class ExclusiveDutchOrderOutput(ExclusiveDutchOrderInput):
+    recipient: ChecksumAddress | HexStr | str | bytes
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        self.recipient = Web3.to_checksum_address(self.recipient)
+
+
+@dataclass(frozen=True)
+class DecayTime:
+    decay_start_time: int
+    decay_end_time: int
+
+
+@dataclass
+class ExclusiveFiller:
+    filler: ChecksumAddress | HexStr | str | bytes = zero_address
+    override_bps: int = 0
+
+    def __post_init__(self) -> None:
+        self.filler = Web3.to_checksum_address(self.filler)
+
+
+@dataclass
+class V2DutchOrderInfo:
+    """
+    Generic V2 Dutch order information, including the trusted cosigner address.
+    """
+    swapper: ChecksumAddress | HexStr | str | bytes
+    nonce: int
+    deadline: int
+    cosigner: ChecksumAddress | HexStr | str | bytes
+    reactor: ChecksumAddress | HexStr | str | bytes = v2_dutch_order_reactor_address
+    validation_callback: HexStr | ChecksumAddress | str = zero_address
+    validation_data: bytes = b""
+
+    def __post_init__(self) -> None:
+        self.reactor = Web3.to_checksum_address(self.reactor)
+        self.swapper = Web3.to_checksum_address(self.swapper)
+        self.cosigner = Web3.to_checksum_address(self.cosigner)
+        self.validation_callback = Web3.to_checksum_address(self.validation_callback)
+
+
+@dataclass
+class V2DutchOrderInput:
+    """
+    V2 Dutch order input token and its start/end decay amounts.
+    """
+    token: ChecksumAddress | HexStr | str | bytes
+    start_amount: int
+    end_amount: int
+
+    def __post_init__(self) -> None:
+        self.token = Web3.to_checksum_address(self.token)
+
+
+@dataclass
+class V2DutchOrderOutput(V2DutchOrderInput):
+    """
+    V2 Dutch order output token, its start/end decay amounts, and its recipient.
+    """
+    recipient: ChecksumAddress | HexStr | str | bytes
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        self.recipient = Web3.to_checksum_address(self.recipient)
+
+
+@dataclass
+class CosignerData:
+    """
+    Auction parameters signed by the cosigner for a V2 Dutch order.
+    """
+    decay_start_time: int
+    decay_end_time: int
+    exclusive_filler: ChecksumAddress | HexStr | str | bytes = zero_address
+    exclusivity_override_bps: int = 0
+    input_override: int = 0
+    output_overrides: tuple[int, ...] = (0,)
+
+    def __post_init__(self) -> None:
+        self.exclusive_filler = Web3.to_checksum_address(self.exclusive_filler)
+        self.output_overrides = tuple(self.output_overrides)

@@ -23,16 +23,21 @@ from uniswapx_sdk.constants import (
 )
 from uniswapx_sdk.decoder import ExclusiveDutchOrderDecoder
 from uniswapx_sdk.encoder import (
-    DecayTime,
     ExclusiveDutchOrderEncoder,
+    get_deadline,
+    get_nonce,
+)
+from uniswapx_sdk.resolver import (
+    OrderResolver,
+    resolve_exclusive_dutch_order,
+)
+from uniswapx_sdk.types import (
+    DecayTime,
     ExclusiveDutchOrderInfo,
     ExclusiveDutchOrderInput,
     ExclusiveDutchOrderOutput,
     ExclusiveFiller,
-    get_deadline,
-    get_nonce,
 )
-from uniswapx_sdk.resolver import OrderResolver
 
 
 web3_provider = os.environ['WEB3_HTTP_PROVIDER_URL_ETHEREUM_MAINNET']
@@ -241,9 +246,8 @@ def bob_resolves_order(order, sig):
     output_recipient = outputs[0][2]
     assert output_recipient == alice_account.address
 
-    encoder = ExclusiveDutchOrderEncoder(1)
     block_timestamp = w3.eth.get_block("latest")["timestamp"]
-    local_resolved_order = encoder.resolve(
+    local_resolved_order = resolve_exclusive_dutch_order(
         order_info,
         decay_time,
         dutch_input,
