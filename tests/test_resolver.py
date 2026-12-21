@@ -5,9 +5,39 @@ from eth_utils.conversions import to_bytes
 import pytest
 from web3 import AsyncWeb3
 
+from tests.test_v1_codec import (
+    decay_time_1,
+    dutch_input_1,
+    dutch_outputs_1,
+    exclusive_filler_1,
+    order_1,
+    order_info_1,
+)
+from tests.test_v2_codec import (
+    cosigner_data,
+    dutch_input,
+    dutch_outputs,
+    SWAPPER,
+    TOKEN_IN,
+    TOKEN_OUT,
+    ZERO_ADDRESS,
+)
 from uniswapx_sdk.constants import order_quoter_address
 from uniswapx_sdk.exceptions import order_validation_exceptions
-from uniswapx_sdk.resolver import OrderResolver
+from uniswapx_sdk.resolver import (
+    get_decayed_amount,
+    OrderResolver,
+    resolve_exclusive_dutch_order,
+    resolve_v2_dutch_order,
+)
+from uniswapx_sdk.types import (
+    CosignerData,
+    DecayTime,
+    ExclusiveDutchOrderInfo,
+    ExclusiveDutchOrderInput,
+    ExclusiveDutchOrderOutput,
+    ExclusiveFiller,
+)
 
 
 # OrderQuoter deployed at the historical blocks used by the test vectors below.
@@ -127,3 +157,233 @@ async def test_order_resolver_creation():
         await resolver_1.close()
         await resolver_2.close()
         await resolver_3.close()
+
+
+def test_exclusive_dutch_order_resolve():
+    # Before decay start: exclusivity override applies (1% rounded down)
+    assert resolve_exclusive_dutch_order(*order_1, timestamp=1704283831) == {
+        "input": {"token": dutch_input_1.token, "amount": 11514000000},
+        "outputs": [
+            {"token": "0x0000000000000000000000000000000000000000", "amount": 5410845801628828754},
+            {"token": "0x0000000000000000000000000000000000000000", "amount": 8128461394535045},
+        ],
+    }
+    # At decay start: still in the exclusivity window
+    assert resolve_exclusive_dutch_order(*order_1, timestamp=1704283832) == {
+        "input": {"token": dutch_input_1.token, "amount": 11514000000},
+        "outputs": [
+            {"token": "0x0000000000000000000000000000000000000000", "amount": 5410845801628828754},
+            {"token": "0x0000000000000000000000000000000000000000", "amount": 8128461394535045},
+        ],
+    }
+    # Mid decay: no exclusivity override
+    assert resolve_exclusive_dutch_order(*order_1, timestamp=1704283892) == {
+        "input": {"token": dutch_input_1.token, "amount": 11514000000},
+        "outputs": [
+            {"token": "0x0000000000000000000000000000000000000000", "amount": 5243413259602343143},
+            {"token": "0x0000000000000000000000000000000000000000", "amount": 7876935292342028},
+        ],
+    }
+    # At and after decay end
+    assert resolve_exclusive_dutch_order(*order_1, timestamp=1704283952) == {
+        "input": {"token": dutch_input_1.token, "amount": 11514000000},
+        "outputs": [
+            {"token": "0x0000000000000000000000000000000000000000", "amount": 5129553448285053856},
+            {"token": "0x0000000000000000000000000000000000000000", "amount": 7705889005936485},
+        ],
+    }
+    assert resolve_exclusive_dutch_order(*order_1, timestamp=1704283953) == {
+        "input": {"token": dutch_input_1.token, "amount": 11514000000},
+        "outputs": [
+            {"token": "0x0000000000000000000000000000000000000000", "amount": 5129553448285053856},
+            {"token": "0x0000000000000000000000000000000000000000", "amount": 7705889005936485},
+        ],
+    }
+
+
+def test_exclusive_dutch_order_resolve_exclusive_filler():
+    # The exclusive filler gets the undecayed start amounts during the exclusivity window
+    assert resolve_exclusive_dutch_order(*order_1, timestamp=1704283831, filler=exclusive_filler_1.filler) == {
+        "input": {"token": dutch_input_1.token, "amount": 11514000000},
+        "outputs": [
+            {"token": "0x0000000000000000000000000000000000000000", "amount": 5357273070919632430},
+            {"token": "0x0000000000000000000000000000000000000000", "amount": 8047981578747570},
+        ],
+    }
+    # Strict exclusivity: a non-exclusive filler cannot fill during the exclusivity window
+    strict_exclusive_filler = ExclusiveFiller(exclusive_filler_1.filler, 0)
+    with pytest.raises(ValueError, match="NoExclusiveOverride"):
+        resolve_exclusive_dutch_order(
+            order_info_1,
+            decay_time_1,
+            dutch_input_1,
+            dutch_outputs_1,
+            strict_exclusive_filler,
+            timestamp=1704283831,
+        )
+
+
+def test_exclusive_dutch_order_resolve_validation():
+    # Deadline before decay end
+    short_deadline_order_info = ExclusiveDutchOrderInfo(
+        swapper=order_info_1.swapper,
+        nonce=order_info_1.nonce,
+        deadline=decay_time_1.decay_end_time - 1,
+    )
+    with pytest.raises(ValueError, match="DeadlineBeforeEndTime"):
+        resolve_exclusive_dutch_order(
+            short_deadline_order_info,
+            decay_time_1,
+            dutch_input_1,
+            dutch_outputs_1,
+            exclusive_filler_1,
+            timestamp=1704283831,
+        )
+    # Input and output decay
+    decaying_input = ExclusiveDutchOrderInput(dutch_input_1.token, 1000, 2000)
+    with pytest.raises(ValueError, match="InputAndOutputDecay"):
+        resolve_exclusive_dutch_order(
+            order_info_1,
+            decay_time_1,
+            decaying_input,
+            dutch_outputs_1,
+            exclusive_filler_1,
+            timestamp=1704283831,
+        )
+    # Incorrect input amounts (input start > end), with non-decaying outputs
+    non_decaying_output = ExclusiveDutchOrderOutput(
+        "0x0000000000000000000000000000000000000000", 1000, 1000, order_info_1.swapper
+    )
+    with pytest.raises(ValueError, match="IncorrectAmounts"):
+        resolve_exclusive_dutch_order(
+            order_info_1,
+            decay_time_1,
+            ExclusiveDutchOrderInput(dutch_input_1.token, 2000, 1000),
+            (non_decaying_output,),
+            exclusive_filler_1,
+            timestamp=1704283831,
+        )
+    # Incorrect output amounts (output start < end)
+    with pytest.raises(ValueError, match="IncorrectAmounts"):
+        resolve_exclusive_dutch_order(
+            order_info_1,
+            decay_time_1,
+            dutch_input_1,
+            (ExclusiveDutchOrderOutput(
+                "0x0000000000000000000000000000000000000000", 1000, 2000, order_info_1.swapper
+            ),),
+            exclusive_filler_1,
+            timestamp=1704283831,
+        )
+    # End time before start time
+    with pytest.raises(ValueError, match="OrderEndTimeBeforeStartTime"):
+        resolve_exclusive_dutch_order(
+            order_info_1,
+            DecayTime(decay_time_1.decay_end_time, decay_time_1.decay_start_time),
+            dutch_input_1,
+            dutch_outputs_1,
+            exclusive_filler_1,
+            timestamp=1704283831,
+        )
+
+
+def test_v2_resolve():
+    assert resolve_v2_dutch_order(dutch_input, dutch_outputs, cosigner_data, 1704283831) == {
+        "input": {"token": TOKEN_IN, "amount": 1000000},
+        "outputs": [{"token": TOKEN_OUT, "amount": 1000000}],
+    }
+    assert resolve_v2_dutch_order(dutch_input, dutch_outputs, cosigner_data, 1704283892) == {
+        "input": {"token": TOKEN_IN, "amount": 1000000},
+        "outputs": [{"token": TOKEN_OUT, "amount": 950000}],
+    }
+    assert resolve_v2_dutch_order(dutch_input, dutch_outputs, cosigner_data, 1704283952) == {
+        "input": {"token": TOKEN_IN, "amount": 1000000},
+        "outputs": [{"token": TOKEN_OUT, "amount": 900000}],
+    }
+    assert resolve_v2_dutch_order(dutch_input, dutch_outputs, cosigner_data, 1704283953) == {
+        "input": {"token": TOKEN_IN, "amount": 1000000},
+        "outputs": [{"token": TOKEN_OUT, "amount": 900000}],
+    }
+
+
+def test_v2_resolve_with_cosigner_overrides():
+    overridden_cosigner_data = CosignerData(1704283832, 1704283952, ZERO_ADDRESS, 0, 900000, (1100000,))
+    assert resolve_v2_dutch_order(dutch_input, dutch_outputs, overridden_cosigner_data, 1704283831) == {
+        "input": {"token": TOKEN_IN, "amount": 900000},
+        "outputs": [{"token": TOKEN_OUT, "amount": 1100000}],
+    }
+    assert resolve_v2_dutch_order(dutch_input, dutch_outputs, overridden_cosigner_data, 1704283892) == {
+        "input": {"token": TOKEN_IN, "amount": 950000},
+        "outputs": [{"token": TOKEN_OUT, "amount": 1000000}],
+    }
+
+
+def test_v2_resolve_with_exclusivity():
+    exclusive_filler = "0x0000000000000000000000000000000000000001"
+    exclusive_cosigner_data = CosignerData(1704283832, 1704283952, exclusive_filler, 100, 0, (0,))
+    assert resolve_v2_dutch_order(
+        dutch_input, dutch_outputs, exclusive_cosigner_data, 1704283831, filler=exclusive_filler
+    ) == {
+        "input": {"token": TOKEN_IN, "amount": 1000000},
+        "outputs": [{"token": TOKEN_OUT, "amount": 1000000}],
+    }
+    assert resolve_v2_dutch_order(
+        dutch_input, dutch_outputs, exclusive_cosigner_data, 1704283831, filler=SWAPPER.address
+    ) == {
+        "input": {"token": TOKEN_IN, "amount": 1000000},
+        "outputs": [{"token": TOKEN_OUT, "amount": 1010000}],
+    }
+    assert resolve_v2_dutch_order(
+        dutch_input, dutch_outputs, exclusive_cosigner_data, 1704283832, filler=SWAPPER.address
+    ) == {
+        "input": {"token": TOKEN_IN, "amount": 1000000},
+        "outputs": [{"token": TOKEN_OUT, "amount": 1010000}],
+    }
+    assert resolve_v2_dutch_order(
+        dutch_input, dutch_outputs, exclusive_cosigner_data, 1704283833, filler=SWAPPER.address
+    ) == {
+        "input": {"token": TOKEN_IN, "amount": 1000000},
+        "outputs": [{"token": TOKEN_OUT, "amount": 999167}],
+    }
+
+
+def test_v2_resolve_strict_exclusivity():
+    exclusive_filler = "0x0000000000000000000000000000000000000001"
+    strict_cosigner_data = CosignerData(1704283832, 1704283952, exclusive_filler, 0, 0, (0,))
+    with pytest.raises(ValueError, match="NoExclusiveOverride"):
+        resolve_v2_dutch_order(
+            dutch_input, dutch_outputs, strict_cosigner_data, 1704283831, filler=SWAPPER.address
+        )
+
+
+def test_v2_resolve_invalid_cosigner_overrides():
+    with pytest.raises(ValueError, match="InvalidCosignerInput"):
+        resolve_v2_dutch_order(
+            dutch_input,
+            dutch_outputs,
+            CosignerData(1704283832, 1704283952, ZERO_ADDRESS, 0, 1000001, (0,)),
+            1704283831,
+        )
+    with pytest.raises(ValueError, match="InvalidCosignerOutput"):
+        resolve_v2_dutch_order(
+            dutch_input,
+            dutch_outputs,
+            CosignerData(1704283832, 1704283952, ZERO_ADDRESS, 0, 0, (0, 0)),
+            1704283831,
+        )
+    with pytest.raises(ValueError, match="InvalidCosignerOutput"):
+        resolve_v2_dutch_order(
+            dutch_input,
+            dutch_outputs,
+            CosignerData(1704283832, 1704283952, ZERO_ADDRESS, 0, 0, (999999,)),
+            1704283831,
+        )
+
+
+def test_get_decayed_amount():
+    assert get_decayed_amount(1000, 900, 100, 200, 99) == 1000
+    assert get_decayed_amount(1000, 900, 100, 200, 100) == 1000
+    assert get_decayed_amount(1000, 900, 100, 200, 150) == 950
+    assert get_decayed_amount(1000, 900, 100, 200, 200) == 900
+    assert get_decayed_amount(1000, 900, 100, 200, 201) == 900
+    assert get_decayed_amount(900, 1000, 100, 200, 150) == 950

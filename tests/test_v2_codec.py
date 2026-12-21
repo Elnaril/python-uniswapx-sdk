@@ -1,15 +1,10 @@
 from eth_account import Account
 from eth_keys import keys
 from eth_utils.crypto import keccak
-import pytest
 
 from uniswapx_sdk.constants import v2_dutch_order_reactor_address
 from uniswapx_sdk.decoder import V2DutchOrderDecoder
 from uniswapx_sdk.encoder import V2DutchOrderEncoder
-from uniswapx_sdk.resolver import (
-    get_decayed_amount,
-    resolve_v2_dutch_order,
-)
 from uniswapx_sdk.types import (
     CosignerData,
     V2DutchOrderInfo,
@@ -125,105 +120,3 @@ def test_v2_recover_cosigner():
     assert encoder.recover_cosigner(
         order_info, dutch_input, dutch_outputs, cosigner_data, cosignature_v27
     ) == COSIGNER
-
-
-def test_v2_resolve():
-    assert resolve_v2_dutch_order(dutch_input, dutch_outputs, cosigner_data, 1704283831) == {
-        "input": {"token": TOKEN_IN, "amount": 1000000},
-        "outputs": [{"token": TOKEN_OUT, "amount": 1000000}],
-    }
-    assert resolve_v2_dutch_order(dutch_input, dutch_outputs, cosigner_data, 1704283892) == {
-        "input": {"token": TOKEN_IN, "amount": 1000000},
-        "outputs": [{"token": TOKEN_OUT, "amount": 950000}],
-    }
-    assert resolve_v2_dutch_order(dutch_input, dutch_outputs, cosigner_data, 1704283952) == {
-        "input": {"token": TOKEN_IN, "amount": 1000000},
-        "outputs": [{"token": TOKEN_OUT, "amount": 900000}],
-    }
-    assert resolve_v2_dutch_order(dutch_input, dutch_outputs, cosigner_data, 1704283953) == {
-        "input": {"token": TOKEN_IN, "amount": 1000000},
-        "outputs": [{"token": TOKEN_OUT, "amount": 900000}],
-    }
-
-
-def test_v2_resolve_with_cosigner_overrides():
-    overridden_cosigner_data = CosignerData(1704283832, 1704283952, ZERO_ADDRESS, 0, 900000, (1100000,))
-    assert resolve_v2_dutch_order(dutch_input, dutch_outputs, overridden_cosigner_data, 1704283831) == {
-        "input": {"token": TOKEN_IN, "amount": 900000},
-        "outputs": [{"token": TOKEN_OUT, "amount": 1100000}],
-    }
-    assert resolve_v2_dutch_order(dutch_input, dutch_outputs, overridden_cosigner_data, 1704283892) == {
-        "input": {"token": TOKEN_IN, "amount": 950000},
-        "outputs": [{"token": TOKEN_OUT, "amount": 1000000}],
-    }
-
-
-def test_v2_resolve_with_exclusivity():
-    exclusive_filler = "0x0000000000000000000000000000000000000001"
-    exclusive_cosigner_data = CosignerData(1704283832, 1704283952, exclusive_filler, 100, 0, (0,))
-    assert resolve_v2_dutch_order(
-        dutch_input, dutch_outputs, exclusive_cosigner_data, 1704283831, filler=exclusive_filler
-    ) == {
-        "input": {"token": TOKEN_IN, "amount": 1000000},
-        "outputs": [{"token": TOKEN_OUT, "amount": 1000000}],
-    }
-    assert resolve_v2_dutch_order(
-        dutch_input, dutch_outputs, exclusive_cosigner_data, 1704283831, filler=SWAPPER.address
-    ) == {
-        "input": {"token": TOKEN_IN, "amount": 1000000},
-        "outputs": [{"token": TOKEN_OUT, "amount": 1010000}],
-    }
-    assert resolve_v2_dutch_order(
-        dutch_input, dutch_outputs, exclusive_cosigner_data, 1704283832, filler=SWAPPER.address
-    ) == {
-        "input": {"token": TOKEN_IN, "amount": 1000000},
-        "outputs": [{"token": TOKEN_OUT, "amount": 1010000}],
-    }
-    assert resolve_v2_dutch_order(
-        dutch_input, dutch_outputs, exclusive_cosigner_data, 1704283833, filler=SWAPPER.address
-    ) == {
-        "input": {"token": TOKEN_IN, "amount": 1000000},
-        "outputs": [{"token": TOKEN_OUT, "amount": 999167}],
-    }
-
-
-def test_v2_resolve_strict_exclusivity():
-    exclusive_filler = "0x0000000000000000000000000000000000000001"
-    strict_cosigner_data = CosignerData(1704283832, 1704283952, exclusive_filler, 0, 0, (0,))
-    with pytest.raises(ValueError, match="NoExclusiveOverride"):
-        resolve_v2_dutch_order(
-            dutch_input, dutch_outputs, strict_cosigner_data, 1704283831, filler=SWAPPER.address
-        )
-
-
-def test_v2_resolve_invalid_cosigner_overrides():
-    with pytest.raises(ValueError, match="InvalidCosignerInput"):
-        resolve_v2_dutch_order(
-            dutch_input,
-            dutch_outputs,
-            CosignerData(1704283832, 1704283952, ZERO_ADDRESS, 0, 1000001, (0,)),
-            1704283831,
-        )
-    with pytest.raises(ValueError, match="InvalidCosignerOutput"):
-        resolve_v2_dutch_order(
-            dutch_input,
-            dutch_outputs,
-            CosignerData(1704283832, 1704283952, ZERO_ADDRESS, 0, 0, (0, 0)),
-            1704283831,
-        )
-    with pytest.raises(ValueError, match="InvalidCosignerOutput"):
-        resolve_v2_dutch_order(
-            dutch_input,
-            dutch_outputs,
-            CosignerData(1704283832, 1704283952, ZERO_ADDRESS, 0, 0, (999999,)),
-            1704283831,
-        )
-
-
-def test_get_decayed_amount():
-    assert get_decayed_amount(1000, 900, 100, 200, 99) == 1000
-    assert get_decayed_amount(1000, 900, 100, 200, 100) == 1000
-    assert get_decayed_amount(1000, 900, 100, 200, 150) == 950
-    assert get_decayed_amount(1000, 900, 100, 200, 200) == 900
-    assert get_decayed_amount(1000, 900, 100, 200, 201) == 900
-    assert get_decayed_amount(900, 1000, 100, 200, 150) == 950
