@@ -119,11 +119,13 @@ def get_decayed_amount(
     """
     Compute the linearly decayed amount at a given time.
     """
+    if start_amount == end_amount:
+        return start_amount
+    if decay_end_time < decay_start_time:
+        raise ValueError("EndTimeBeforeStartTime")
     if decay_end_time <= at_time:
         return end_amount
     if decay_start_time >= at_time:
-        return start_amount
-    if start_amount == end_amount:
         return start_amount
     duration = decay_end_time - decay_start_time
     elapsed = at_time - decay_start_time
@@ -269,6 +271,74 @@ class ExclusiveDutchOrderEncoder(Encoder):
             "witness": witness_data
         }
         return self.create_signable_message(exclusive_dutch_order_types, message_data)
+
+    def resolve(
+            self,
+            order_info: ExclusiveDutchOrderInfo,
+            decay_time: DecayTime,
+            dutch_input: ExclusiveDutchOrderInput,
+            dutch_outputs: tuple[ExclusiveDutchOrderOutput, ...],
+            exclusive_filler: ExclusiveFiller,
+            timestamp: int,
+            filler: ChecksumAddress | HexStr | str | None = None) -> dict[str, Any]:
+        """
+        Resolve the order amounts locally at a given timestamp.
+        Applies linear decay and the exclusivity override, matching the reactor's resolution behavior.
+        :param order_info: a valid instance of ExclusiveDutchOrderInfo
+        :param decay_time: a valid instance of DecayTime
+        :param dutch_input: a valid instance of ExclusiveDutchOrderInput
+        :param dutch_outputs: a valid instance of tuple[ExclusiveDutchOrderOutput, ...]
+        :param exclusive_filler: a valid instance of ExclusiveFiller
+        :param timestamp: the timestamp at which to resolve the order
+        :param filler: optional filler address, used for the exclusivity override
+        :return: a dict with the resolved input and outputs
+        """
+        if order_info.deadline < decay_time.decay_end_time:
+            raise ValueError("DeadlineBeforeEndTime")
+        if decay_time.decay_end_time < decay_time.decay_start_time:
+            raise ValueError("OrderEndTimeBeforeStartTime")
+        if dutch_input.start_amount != dutch_input.end_amount:
+            for output in dutch_outputs:
+                if output.start_amount != output.end_amount:
+                    raise ValueError("InputAndOutputDecay")
+        if dutch_input.start_amount > dutch_input.end_amount:
+            raise ValueError("IncorrectAmounts")
+
+        input_amount = get_decayed_amount(
+            dutch_input.start_amount,
+            dutch_input.end_amount,
+            decay_time.decay_start_time,
+            decay_time.decay_end_time,
+            timestamp,
+        )
+        outputs: list[dict[str, Any]] = []
+        for output in dutch_outputs:
+            if output.start_amount < output.end_amount:
+                raise ValueError("IncorrectAmounts")
+            amount = get_decayed_amount(
+                output.start_amount,
+                output.end_amount,
+                decay_time.decay_start_time,
+                decay_time.decay_end_time,
+                timestamp,
+            )
+            outputs.append({"token": output.token, "amount": amount})
+
+        exclusive_filler_address = exclusive_filler.filler
+        if exclusive_filler_address != zero_address and timestamp <= decay_time.decay_start_time:
+            filler_address = Web3.to_checksum_address(filler) if filler is not None else None
+            if filler_address != exclusive_filler_address:
+                if exclusive_filler.override_bps == 0:
+                    raise ValueError("NoExclusiveOverride")
+                for resolved_output in outputs:
+                    resolved_output["amount"] = (
+                        resolved_output["amount"] * (10000 + exclusive_filler.override_bps)
+                    ) // 10000
+
+        return {
+            "input": {"token": dutch_input.token, "amount": input_amount},
+            "outputs": outputs,
+        }
 
 
 @dataclass

@@ -12,12 +12,16 @@ from web3 import (
     Account,
     Web3,
 )
-from web3.types import Wei
+from web3.types import (
+    RPCEndpoint,
+    Wei,
+)
 
 from uniswapx_sdk.constants import (
     exclusive_dutch_order_reactor_address,
     order_quoter_address,
 )
+from uniswapx_sdk.decoder import ExclusiveDutchOrderDecoder
 from uniswapx_sdk.encoder import (
     DecayTime,
     ExclusiveDutchOrderEncoder,
@@ -88,7 +92,7 @@ def kill_processes(parent_id):
 
 def fund_accounts():
     for account in (alice_account, bob_account):
-        w3.provider.make_request("anvil_setBalance", [account.address, hex(init_amount)])
+        w3.provider.make_request(RPCEndpoint("anvil_setBalance"), [account.address, hex(init_amount)])
 
 
 def check_initialization():
@@ -121,8 +125,8 @@ def send_transaction(from_account, to_address, value, encoded_data):
 def alice_buys_usdc():
     codec = RouterCodec()
     v3_path = [weth_address, 500, usdc_address]
-    v3_out_amount = 1000 * 10**6
-    v3_amount_in_max = 1 * 10**18
+    v3_out_amount = Wei(1000 * 10**6)
+    v3_amount_in_max = Wei(1 * 10**18)
     alice_eth_balance_before = w3.eth.get_balance(alice_account.address)
     encoded_input = (
         codec
@@ -130,7 +134,7 @@ def alice_buys_usdc():
         .chain()
         .wrap_eth(FunctionRecipient.ROUTER, v3_amount_in_max)
         .v3_swap_exact_out(FunctionRecipient.SENDER, v3_out_amount, v3_amount_in_max, v3_path, payer_is_sender=False)
-        .unwrap_weth(FunctionRecipient.SENDER, 0)
+        .unwrap_weth(FunctionRecipient.SENDER, Wei(0))
         .build(codec.get_default_deadline())
     )
     trx_hash = send_transaction(alice_account, ur_address, v3_amount_in_max, encoded_input)
@@ -201,6 +205,25 @@ def alice_creates_dutch_order():
 
 
 def bob_resolves_order(order, sig):
+    decoded_order = ExclusiveDutchOrderDecoder().decode(order)[0]
+    decoded_info = decoded_order[0]
+    order_info = ExclusiveDutchOrderInfo(
+        reactor=decoded_info[0],
+        swapper=decoded_info[1],
+        nonce=decoded_info[2],
+        deadline=decoded_info[3],
+        validation_callback=decoded_info[4],
+        validation_data=decoded_info[5],
+    )
+    decay_time = DecayTime(decoded_order[1], decoded_order[2])
+    exclusive_filler = ExclusiveFiller(decoded_order[3], decoded_order[4])
+    decoded_input = decoded_order[5]
+    dutch_input = ExclusiveDutchOrderInput(decoded_input[0], decoded_input[1], decoded_input[2])
+    dutch_outputs = tuple(
+        ExclusiveDutchOrderOutput(output[0], output[1], output[2], output[3])
+        for output in decoded_order[6]
+    )
+
     async def _resolve():
         resolver = await OrderResolver.create(rpc_endpoint=anvil_endpoint, quoter_address=quoter_address)
         try:
@@ -218,7 +241,30 @@ def bob_resolves_order(order, sig):
     output_recipient = outputs[0][2]
     assert output_recipient == alice_account.address
 
+    encoder = ExclusiveDutchOrderEncoder(1)
+    block_timestamp = w3.eth.get_block("latest")["timestamp"]
+    local_resolved_order = encoder.resolve(
+        order_info,
+        decay_time,
+        dutch_input,
+        dutch_outputs,
+        exclusive_filler,
+        timestamp=block_timestamp,
+        filler=bob_account.address,
+    )
+    assert (
+        Web3.to_checksum_address(local_resolved_order["input"]["token"])
+        == Web3.to_checksum_address(resolved_order[1][0])
+    )
+    assert local_resolved_order["input"]["amount"] == resolved_order[1][1]
+    assert (
+        Web3.to_checksum_address(local_resolved_order["outputs"][0]["token"])
+        == Web3.to_checksum_address(outputs[0][0])
+    )
+    assert local_resolved_order["outputs"][0]["amount"] == output_amount
+
     print(" => RESOLVE ORDER: OK")
+    print(" => LOCAL RESOLVE MATCHES ON-CHAIN RESOLVE: OK")
     return resolved_order
 
 
