@@ -254,10 +254,27 @@ def alice_creates_dutch_order():
     print(" => GET SIGNER: OK")
     print(" => RECOVER COSIGNER: OK")
     print(" => DECODE V2 DUTCH ORDER: OK")
-    return encoded_order, signed_message.signature, dutch_input, dutch_outputs, cosigner_data
+    return encoded_order, signed_message.signature
 
 
-def bob_resolves_order(order, sig, dutch_input, dutch_outputs, cosigner_data):
+def bob_resolves_order(order, sig):
+    decoded_order = V2DutchOrderDecoder().decode(order)[0]
+    decoded_input = decoded_order[2]
+    dutch_input = V2DutchOrderInput(decoded_input[0], decoded_input[1], decoded_input[2])
+    dutch_outputs = tuple(
+        V2DutchOrderOutput(output[0], output[1], output[2], output[3])
+        for output in decoded_order[3]
+    )
+    decoded_cosigner_data = decoded_order[4]
+    cosigner_data = CosignerData(
+        decay_start_time=decoded_cosigner_data[0],
+        decay_end_time=decoded_cosigner_data[1],
+        exclusive_filler=decoded_cosigner_data[2],
+        exclusivity_override_bps=decoded_cosigner_data[3],
+        input_override=decoded_cosigner_data[4],
+        output_overrides=decoded_cosigner_data[5],
+    )
+
     async def _resolve():
         resolver = await OrderResolver.create(rpc_endpoint=anvil_endpoint, quoter_address=quoter_address)
         try:
@@ -322,8 +339,8 @@ def launch_integration_tests():
     check_initialization()
     alice_buys_usdc()
     alice_approves_permit2_for_usdc()
-    order, sig, dutch_input, dutch_outputs, cosigner_data = alice_creates_dutch_order()
-    resolved_order = bob_resolves_order(order, sig, dutch_input, dutch_outputs, cosigner_data)
+    order, sig = alice_creates_dutch_order()
+    resolved_order = bob_resolves_order(order, sig)
     bob_executes_order(order, sig, resolved_order)
 
 
