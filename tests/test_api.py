@@ -1,7 +1,18 @@
 from aiohttp import ClientSession
+from eth_utils.conversions import to_hex
 import pytest
+from web3 import Web3
 
+from tests.resources import (
+    exclusive_dutch_order,
+    limit_order,
+    v2_dutch_order,
+)
 from uniswapx_sdk.api import UniswapXAPI
+from uniswapx_sdk.decoder import (
+    ExclusiveDutchOrderDecoder,
+    V2DutchOrderDecoder,
+)
 
 
 # https://api.uniswap.org/v2/orders?limit=10&sortKey=createdAt&desc=true&chainId=1
@@ -9,104 +20,117 @@ from uniswapx_sdk.api import UniswapXAPI
 # orderType: [Dutch, Dutch_V2, Dutch_V3, Limit, Dutch_V1_V2, Priority]
 
 
-order_1 = {
-    'outputs': [
-        {
-            'recipient': '0xa7152fad7467857dc2d4060fecaadf9f6b8227d3',
-            'startAmount': '21269682010692619230',
-            'endAmount': '21163333600639156133',
-            'token': '0xC18360217D8F7Ab5e7c516566761Ea12Ce7F9D72'
-        }
-    ],
-    'encodedOrder': '0x00000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000006470c86f000000000000000000000000000000000000000000000000000000006470c8ab000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007d1afa7b718fb893db30a3abc0cfc608aacfebb000000000000000000000000000000000000000000000000dcf78d17097ebce3a00000000000000000000000000000000000000000000000dcf78d17097ebce3a0000000000000000000000000000000000000000000000000000000000000200000000000000000000000000bd7f9d0239f81c94b728d827a87b9864972661ec000000000000000000000000a7152fad7467857dc2d4060fecaadf9f6b8227d304683225a667f499301def22812b8a36285da4d28127da7e7edd841b6badf901000000000000000000000000000000000000000000000000000000006470c8ab000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000c18360217d8f7ab5e7c516566761ea12ce7f9d72000000000000000000000000000000000000000000000001272d1718dcd98bde00000000000000000000000000000000000000000000000125b343c8192f7fa5000000000000000000000000a7152fad7467857dc2d4060fecaadf9f6b8227d3',  # noqa
-    'signature': '0xc5b9ce377631bf5360f300b0902941a0689439660dea9c38f151bfb0ddb01fa33c7a39a86296dac844c97a1967490479810d92965594a7772360547b955c6c491c',  # noqa
-    'input': {
-        'endAmount': '254757602202795888186',
-        'token': '0x7D1AfA7B718fb893dB30A3aBc0Cfc608AaCfeBB0',
-        'startAmount': '254757602202795888186'
-    },
-    'settledAmounts': [
-        {
-            'tokenOut': '0xC18360217D8F7Ab5e7c516566761Ea12Ce7F9D72',
-            'amountOut': '21241322434678362405'
-        }
-    ],
-    'orderStatus': 'filled',
-    'txHash': '0xf59162ba69c352248345e928587348a061059728d834dde3f9958f08a184752f',
-    'createdAt': 1685112945,
-    'chainId': 1,
-    'orderHash': '0x84e53db3a3a213c5a7ea363339488f16d52fb19e407c275dc3d23ec59708f443',
-    'type': 'DutchLimit'
-}
+def check_v1_order(v1_order):
+    decoded_order = ExclusiveDutchOrderDecoder().decode(v1_order["encodedOrder"])[0]
+    decoded_info = decoded_order[0]
+    if "swapper" in v1_order:
+        assert Web3.to_checksum_address(decoded_info[1]) == Web3.to_checksum_address(v1_order["swapper"])
+    if "nonce" in v1_order:
+        assert decoded_info[2] == int(v1_order["nonce"])
+    decoded_input = decoded_order[5]
+    assert Web3.to_checksum_address(decoded_input[0]) == Web3.to_checksum_address(v1_order["input"]["token"])
+    assert decoded_input[1] == int(v1_order["input"]["startAmount"])
+    assert decoded_input[2] == int(v1_order["input"]["endAmount"])
+    decoded_outputs = decoded_order[6]
+    assert len(decoded_outputs) == len(v1_order["outputs"])
+    for decoded_output, expected_output in zip(decoded_outputs, v1_order["outputs"]):
+        assert Web3.to_checksum_address(decoded_output[0]) == Web3.to_checksum_address(expected_output["token"])
+        assert decoded_output[1] == int(expected_output["startAmount"])
+        assert decoded_output[2] == int(expected_output["endAmount"])
+        assert Web3.to_checksum_address(decoded_output[3]) == Web3.to_checksum_address(expected_output["recipient"])
+    return True
 
 
-order_2 = {
-    'outputs': [
-        {
-            'endAmount': '6353517039549336323',
-            'recipient': '0x431537c0a477447ae3666569d59e5b57b0b22242',
-            'startAmount': '6385444260853604345',
-            'token': '0x0000000000000000000000000000000000000000'
-        }
-    ],
-    'encodedOrder': '0x000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000001000000000000000000000000004449cd34d1eb1fedcf02a1be3834ffde8e6a6180000000000000000000000000a0b86991c6218b36c1d19d4a2e9eb0ce3606eb4800000000000000000000000000000000000000000000000000000002540be40000000000000000000000000000000000000000000000000000000002540be40000000000000000000000000000000000000000000000000000000000000001e00000000000000000000000000000000000000000000000000000000000000280000000000000000000000000000000000000000000000000000000000000038000000000000000000000000000000011f84b9aa48e5f8aa8b9897600006289be000000000000000000000000431537c0a477447ae3666569d59e5b57b0b22242550eb4aea256acc0a57eec4513f8b79888e75a70e52c56730aab3cc4eb8b3102000000000000000000000000000000000000000000000000000000006b268f07000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000c0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000589da7b9453c5ff9000000000000000000000000000000000000000000000000582c3a15c8bacb03000000000000000000000000431537c0a477447ae3666569d59e5b57b0b22242000000000000000000000000000000000000000000000000000000006b268e0b000000000000000000000000000000000000000000000000000000006b268e47000000000000000000000000225a38bc71102999dd13478bfabd7c4d53f2dc170000000000000000000000000000000000000000000000000000000000000064000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000c0000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000058d21fdec55cf8000000000000000000000000000000000000000000000000000000000000000041559ecf8a63dd92f924a90ccb7478f196c2b1e2d08c995303586a2f0f3e2b9445390a8ac22f36572ebb094ea31833bb663964c55912b5ade71cebc570a9a1b8a91b00000000000000000000000000000000000000000000000000000000000000',  # noqa
-    'signature': '0xfecf2b68242cee4e6146948f1250f67ab39f4ac3c147f4a6d798500911232faa3d5fad44ddf12e867dfe2313b3153c135d97b5061d4dd754055286d1e83590881c',  # noqa
-    'input': {
-        'endAmount': '10000000000',
-        'startAmount': '10000000000',
-        'token': '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48'
-    },
-    'settledAmounts': [
-        {
-            'amountIn': '10000000000',
-            'amountOut': '6400213062101301248',
-            'tokenIn': '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
-            'tokenOut': '0x0000000000000000000000000000000000000000'
-        }
-    ],
-    'orderStatus': 'filled',
-    'txHash': '0x110ad0c7682540ba784abceb7868d3cac4ae8d5be35e1010b77d2565fa78c34d',
-    'createdAt': 1797688819,
-    'chainId': 1,
-    'orderHash': '0x59da1ea4ea8fe9438ad335317c4eab3c3c7e9b30247a6c81541d07e9927c645d',
-    'type': 'Dutch_V2',
-    'swapper': '0x431537c0a477447ae3666569d59e5b57b0b22242',
-    'nonce': '38472575010953929978933543254142111789152583566768026819091754025658243297538',
-    'cosignerData': {
-        'decayEndTime': 1797688903,
-        'decayStartTime': 1797688843,
-        'exclusiveFiller': '0x225a38bc71102999Dd13478BFaBD7c4d53f2DC17',
-        'inputOverride': '0',
-        'outputOverrides': [
-            '6400213062101301248'
-        ]
-    },
-    'cosignature': '0x559ecf8a63dd92f924a90ccb7478f196c2b1e2d08c995303586a2f0f3e2b9445390a8ac22f36572ebb094ea31833bb663964c55912b5ade71cebc570a9a1b8a91b'  # noqa
-}
+def check_v2_order(v2_order):
+    decoded_order = V2DutchOrderDecoder().decode(v2_order["encodedOrder"])[0]
+    decoded_info = decoded_order[0]
+    if "swapper" in v2_order:
+        assert Web3.to_checksum_address(decoded_info[1]) == Web3.to_checksum_address(v2_order["swapper"])
+    if "nonce" in v2_order:
+        assert decoded_info[2] == int(v2_order["nonce"])
+    decoded_input = decoded_order[2]
+    assert Web3.to_checksum_address(decoded_input[0]) == Web3.to_checksum_address(v2_order["input"]["token"])
+    assert decoded_input[1] == int(v2_order["input"]["startAmount"])
+    assert decoded_input[2] == int(v2_order["input"]["endAmount"])
+    decoded_outputs = decoded_order[3]
+    assert len(decoded_outputs) == len(v2_order["outputs"])
+    for decoded_output, expected_output in zip(decoded_outputs, v2_order["outputs"]):
+        assert Web3.to_checksum_address(decoded_output[0]) == Web3.to_checksum_address(expected_output["token"])
+        assert decoded_output[1] == int(expected_output["startAmount"])
+        assert decoded_output[2] == int(expected_output["endAmount"])
+        assert Web3.to_checksum_address(decoded_output[3]) == Web3.to_checksum_address(expected_output["recipient"])
+    decoded_cosigner_data = decoded_order[4]
+    expected_cosigner_data = v2_order["cosignerData"]
+    assert decoded_cosigner_data[0] == expected_cosigner_data["decayStartTime"]
+    assert decoded_cosigner_data[1] == expected_cosigner_data["decayEndTime"]
+    assert (
+        Web3.to_checksum_address(decoded_cosigner_data[2])
+        == Web3.to_checksum_address(expected_cosigner_data["exclusiveFiller"])
+    )
+    assert decoded_cosigner_data[4] == int(expected_cosigner_data["inputOverride"])
+    assert decoded_cosigner_data[5] == tuple(int(override) for override in expected_cosigner_data["outputOverrides"])
+    assert to_hex(decoded_order[5]) == v2_order["cosignature"]
+    return True
 
 
 @pytest.mark.asyncio(loop_scope="session")
 @pytest.mark.parametrize(
-    "order_status, limit, order_hash, expected_order_count, expected_orders",
+    "order_status, limit, order_hash, order_type, expected_order_count, expected_order, order_checker",
     (
-        ("filled", 12, None, 12, None),
-        ("filled", 10, "0x84e53db3a3a213c5a7ea363339488f16d52fb19e407c275dc3d23ec59708f443", 1, [order_1, ]),
-        ("filled", 10, "0x59da1ea4ea8fe9438ad335317c4eab3c3c7e9b30247a6c81541d07e9927c645d", 1, [order_2, ]),
+        ("filled", 12, None, None, 12, None, None),
+        (
+            "filled",
+            10,
+            "0x84e53db3a3a213c5a7ea363339488f16d52fb19e407c275dc3d23ec59708f443",
+            None,
+            1,
+            exclusive_dutch_order,
+            check_v1_order,
+        ),
+        (
+            "filled",
+            10,
+            "0x59da1ea4ea8fe9438ad335317c4eab3c3c7e9b30247a6c81541d07e9927c645d",
+            None,
+            1,
+            v2_dutch_order,
+            check_v2_order,
+        ),
+        (
+            "filled",
+            10,
+            "0xe9b0ab8771b5b8d43ca8c4c31438a64f666220831615dc3a3eab2e10e8c106bc",
+            "Limit",
+            1,
+            limit_order,
+            check_v1_order,
+        ),
     )
 )
-async def test_get_orders(order_status, limit, order_hash, expected_order_count, expected_orders):
+async def test_get_orders(
+        order_status,
+        limit,
+        order_hash,
+        order_type,
+        expected_order_count,
+        expected_order,
+        order_checker):
     api = UniswapXAPI(1)
-    kwargs = {"orderHash": order_hash} if order_hash else {}
+    kwargs = {}
+    if order_hash:
+        kwargs["orderHash"] = order_hash
+    if order_type:
+        kwargs["orderType"] = order_type
     api_result = await api.get_orders(order_status=order_status, limit=limit, **kwargs)
     assert len(api_result["orders"]) == expected_order_count
-    if expected_orders:
-        for expected_order in expected_orders:
-            # The API may return additional fields (e.g. quoteId, nonce, swapper),
-            # so only check that the expected fields are present with the expected values.
-            assert any(
-                all(actual_order.get(key) == value for key, value in expected_order.items())
-                for actual_order in api_result["orders"]
-            )
+    if expected_order:
+        # The API may return additional fields (e.g. quoteId, nonce, swapper),
+        # so only check that the expected fields are present with the expected values.
+        assert any(
+            all(actual_order.get(key) == value for key, value in expected_order.items())
+            for actual_order in api_result["orders"]
+        )
+        assert order_checker(expected_order)
 
     async with ClientSession() as client_session:
         api_result_with_seesion = await api.get_orders(order_status=order_status, limit=limit, session=client_session, **kwargs)  # noqa
