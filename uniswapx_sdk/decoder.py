@@ -16,7 +16,7 @@ class Decoder:
     def __init__(self, abi: Sequence[str]) -> None:
         self.abi = abi
 
-    def decode(self, encoded_order: HexStr | HexBytes) -> tuple[Any, ...]:
+    def decode(self, encoded_order: HexStr | HexBytes | bytes) -> tuple[Any, ...]:
         """
         Decode UniswapX orders
         :param encoded_order: A UniswapX encoded order
