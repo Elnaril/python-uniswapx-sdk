@@ -4,8 +4,28 @@ from typing import (
 )
 
 from aiohttp import ClientSession
+from eth_typing.encoding import HexStr
+from eth_utils.conversions import to_hex
+from hexbytes import HexBytes
 
-from uniswapx_sdk.constants import uniswapx_orders_endpoint
+from uniswapx_sdk.constants import (
+    uniswapx_limit_order_endpoint,
+    uniswapx_order_endpoint,
+    uniswapx_orders_endpoint,
+)
+
+
+_ORDER_TYPE_ENDPOINTS = {
+    "Limit": uniswapx_limit_order_endpoint,
+    "Dutch_V2": uniswapx_order_endpoint,
+    "Dutch_V3": uniswapx_order_endpoint,
+}
+
+
+def _to_hex(value: HexStr | HexBytes | bytes) -> HexStr:
+    if isinstance(value, str):
+        return HexStr(value if value.startswith("0x") else f"0x{value}")
+    return HexStr(to_hex(value))
 
 
 class UniswapXAPI:
@@ -15,6 +35,11 @@ class UniswapXAPI:
     @staticmethod
     async def _get_orders(session: ClientSession, **params: str) -> dict[str, Any]:
         async with session.get(url=uniswapx_orders_endpoint, params=params) as response:
+            return cast(dict[str, Any], await response.json())
+
+    @staticmethod
+    async def _post_order(session: ClientSession, endpoint: str, payload: dict[str, Any]) -> dict[str, Any]:
+        async with session.post(url=endpoint, json=payload) as response:
             return cast(dict[str, Any], await response.json())
 
     async def get_orders(
@@ -38,3 +63,41 @@ class UniswapXAPI:
         else:
             async with ClientSession() as client_session:
                 return await self._get_orders(client_session, **params)
+
+    async def submit_order(
+            self,
+            encoded_order: HexStr | HexBytes | bytes,
+            signature: HexStr | HexBytes | bytes,
+            order_type: str,
+            quote_id: str | None = None,
+            request_id: str | None = None,
+            session: ClientSession | None = None) -> dict[str, Any]:
+        """
+        Submit an order to the UniswapX API.
+        :param encoded_order: the encoded order
+        :param signature: the swapper's signature over the order
+        :param order_type: "Limit" for V1 limit orders (the API no longer accepts decaying V1 orders),
+            "Dutch_V2" for V2 orders, "Dutch_V3" for V3 orders
+        :param quote_id: optional quote id
+        :param request_id: optional request id
+        :param session: optional. A valid aiohttp.ClientSession instance
+        :return: The API response dict containing the order hash under the "hash" key
+        """
+        endpoint = _ORDER_TYPE_ENDPOINTS.get(order_type)
+        if endpoint is None:
+            raise ValueError(f"Unsupported order type: {order_type}")
+        payload: dict[str, Any] = {
+            "encodedOrder": _to_hex(encoded_order),
+            "signature": _to_hex(signature),
+            "chainId": self.chain_id,
+            "orderType": order_type,
+        }
+        if quote_id:
+            payload["quoteId"] = quote_id
+        if request_id:
+            payload["requestId"] = request_id
+        if session:
+            return await self._post_order(session, endpoint, payload)
+        else:
+            async with ClientSession() as client_session:
+                return await self._post_order(client_session, endpoint, payload)

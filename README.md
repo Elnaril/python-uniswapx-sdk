@@ -181,6 +181,23 @@ result = await api.get_orders(order_status)  # with order_status in open, expire
 orders = result["orders"]
 ```
 
+### How to submit an order to the UniswapX API
+Once an order is encoded and signed, you can submit it to the UniswapX API:
+```python
+from uniswapx_sdk.api import UniswapXAPI
+
+api = UniswapXAPI(chain_id)
+result = await api.submit_order(
+    encoded_order,
+    signature,
+    order_type,  # "Limit" for V1 limit orders, "Dutch_V2" for V2 orders, "Dutch_V3" for V3 orders
+    quote_id=quote_id,  # optional
+    request_id=request_id,  # optional
+)
+order_hash = result["hash"]
+```
+V1 orders must be limit orders (no decay), as the API no longer accepts decaying V1 orders. V2 and V3 orders are submitted to the Dutch auction order endpoint, while V1 limit orders are submitted to the limit order endpoint.
+
 ### How to fill an order
 Let's say you want to fill (execute) a Dutch order. First you encode it as follows:
 ```python

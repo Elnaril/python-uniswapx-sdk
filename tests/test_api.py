@@ -1,5 +1,6 @@
 from aiohttp import ClientSession
 from eth_utils.conversions import to_hex
+from hexbytes import HexBytes
 import pytest
 from web3 import Web3
 
@@ -10,6 +11,10 @@ from tests.resources import (
     v3_dutch_order,
 )
 from uniswapx_sdk.api import UniswapXAPI
+from uniswapx_sdk.constants import (
+    uniswapx_limit_order_endpoint,
+    uniswapx_order_endpoint,
+)
 from uniswapx_sdk.decoder import (
     ExclusiveDutchOrderDecoder,
     V2DutchOrderDecoder,
@@ -191,3 +196,96 @@ async def test_get_orders(
     async with ClientSession() as client_session:
         api_result_with_seesion = await api.get_orders(order_status=order_status, limit=limit, session=client_session, **kwargs)  # noqa
         assert api_result_with_seesion == api_result
+
+
+class FakeResponse:
+    def __init__(self, data):
+        self._data = data
+
+    async def json(self):
+        return self._data
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return False
+
+
+class FakeSession:
+    def __init__(self, response_data):
+        self.response_data = response_data
+        self.post_calls = []
+
+    def post(self, url, json):
+        self.post_calls.append((url, json))
+        return FakeResponse(self.response_data)
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "order_type, expected_endpoint",
+    (
+        ("Limit", uniswapx_limit_order_endpoint),
+        ("Dutch_V2", uniswapx_order_endpoint),
+        ("Dutch_V3", uniswapx_order_endpoint),
+    ),
+)
+async def test_submit_order(order_type, expected_endpoint):
+    session = FakeSession({"hash": "0x1234"})
+    api = UniswapXAPI(1)
+    result = await api.submit_order(
+        encoded_order=b"\x01\x02",
+        signature=HexBytes("0x0304"),
+        order_type=order_type,
+        quote_id="quote-id",
+        request_id="request-id",
+        session=session,
+    )
+    assert result == {"hash": "0x1234"}
+    assert session.post_calls == [
+        (
+            expected_endpoint,
+            {
+                "encodedOrder": "0x0102",
+                "signature": "0x0304",
+                "chainId": 1,
+                "orderType": order_type,
+                "quoteId": "quote-id",
+                "requestId": "request-id",
+            },
+        )
+    ]
+
+
+@pytest.mark.asyncio
+async def test_submit_order_without_session(monkeypatch):
+    session = FakeSession({"hash": "0x1234"})
+    monkeypatch.setattr("uniswapx_sdk.api.ClientSession", lambda: session)
+    api = UniswapXAPI(1)
+    result = await api.submit_order("0x0102", "0304", "Dutch_V2")
+    assert result == {"hash": "0x1234"}
+    assert session.post_calls == [
+        (
+            uniswapx_order_endpoint,
+            {
+                "encodedOrder": "0x0102",
+                "signature": "0x0304",
+                "chainId": 1,
+                "orderType": "Dutch_V2",
+            },
+        )
+    ]
+
+
+@pytest.mark.asyncio
+async def test_submit_order_unsupported_order_type():
+    api = UniswapXAPI(1)
+    with pytest.raises(ValueError, match="Unsupported order type"):
+        await api.submit_order(b"\x01\x02", b"\x03\x04", "Dutch")

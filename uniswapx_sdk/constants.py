@@ -20,6 +20,8 @@ _execute_function_selector = HexStr("0x3f62192e")
 
 uniswapx_api_root = "https://api.uniswap.org/v2/"
 uniswapx_orders_endpoint = f"{uniswapx_api_root}orders"
+uniswapx_order_endpoint = f"{uniswapx_api_root}order"
+uniswapx_limit_order_endpoint = f"{uniswapx_api_root}limit-order"
 
 permit2_domain_data = {"name": "Permit2", "chainId": 1, "verifyingContract": permit2_address}  # noqa
 exclusive_dutch_order_abi = ['((address,address,uint256,uint256,address,bytes),uint256,uint256,address,uint256,(address,uint256,uint256),(address,uint256,uint256,address)[])']  # noqa
