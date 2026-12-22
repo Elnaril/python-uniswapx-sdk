@@ -474,7 +474,8 @@ class OrderResolver:
         """
         Create an OrderResolver instance which is used to validate and quote UniswapX signed orders.
 
-        :param w3: a valid AsyncWeb3 instance (if no rpc endpoint is given)
+        :param w3: a valid AsyncWeb3 instance (if no rpc endpoint is given). The instance is used directly:
+            calling close() on the resolver will disconnect its provider.
         :param rpc_endpoint: an rpc endpoint address (if no w3 instance is given)
         :param quoter_address: optional. The OrderQuoter address. Defaults to the Ethereum mainnet OrderQuoter.
         :param quoter_abi: optional. The OrderQuoter ABI. Defaults to the UniswapX OrderQuoter ABI.
@@ -485,7 +486,14 @@ class OrderResolver:
         return cls(_w3, chain_id, quoter_address, quoter_abi)
 
     async def close(self) -> None:
-        """Disconnect the underlying web3 provider."""
+        """
+        Disconnect the underlying web3 provider.
+
+        Warning: this disconnects the provider of the AsyncWeb3 instance used by the resolver, including
+        when that instance was passed to OrderResolver.create(w3=...). If the application shares that
+        AsyncWeb3 instance elsewhere, do not call close() until it is no longer needed, or create a
+        dedicated AsyncWeb3 instance for the resolver.
+        """
         await self._w3.provider.disconnect()
 
     @staticmethod

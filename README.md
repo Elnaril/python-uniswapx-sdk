@@ -140,7 +140,11 @@ from uniswapx_sdk.resolver import OrderResolver
 
 resolver = await OrderResolver.create(rpc_endpoint="https://...")
 resolved_order = await resolver.resolve(order, sig)
+await resolver.close()
 ```
+You can also pass an existing `AsyncWeb3` instance with `OrderResolver.create(w3=...)`.
+
+⚠ `OrderResolver.close()` disconnects the underlying web3 provider, even if the `AsyncWeb3` instance was passed to `OrderResolver.create(w3=...)`. If your application shares that `AsyncWeb3` instance elsewhere, do not call `close()` until you are done with it, or create a dedicated `AsyncWeb3` instance for the resolver.
 
 ### How to resolve an Exclusive Dutch Order locally
 You can also resolve the order locally, without calling the OrderQuoter:
@@ -173,7 +177,8 @@ decoded_order = decoder.decode(encoded_order)
 from uniswapx_sdk.api import UniswapXAPI
 
 api = UniswapXAPI(chain_id)
-orders = await api.get_orders(order_status)  # with order_status in open, expired, error, cancelled, filled, insufficient-funds
+result = await api.get_orders(order_status)  # with order_status in open, expired, error, cancelled, filled, insufficient-funds
+orders = result["orders"]
 ```
 
 ### How to fill an order

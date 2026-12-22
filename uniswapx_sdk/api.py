@@ -29,7 +29,7 @@ class UniswapXAPI:
         :param limit: result max count
         :param session: optional. A valid aiohttp.ClientSession instance
         :param kwargs: other possible parameters as describe here: https://api.uniswap.org/v2/uniswapx/docs
-        :return: The list of corresponding orders
+        :return: The API response dict containing the list of corresponding orders under the "orders" key
         """
         params = kwargs.copy()
         params.update({"chainId": str(self.chain_id), "orderStatus": order_status, "limit": str(limit)})
