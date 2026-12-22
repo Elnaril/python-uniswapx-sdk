@@ -9,6 +9,7 @@ from hexbytes import HexBytes
 from uniswapx_sdk.constants import (
     exclusive_dutch_order_abi,
     v2_dutch_order_abi,
+    v3_dutch_order_abi,
 )
 
 
@@ -34,4 +35,9 @@ class ExclusiveDutchOrderDecoder(Decoder):
 
 class V2DutchOrderDecoder(Decoder):
     def __init__(self, abi: Sequence[str] = v2_dutch_order_abi) -> None:
+        super().__init__(abi)
+
+
+class V3DutchOrderDecoder(Decoder):
+    def __init__(self, abi: Sequence[str] = v3_dutch_order_abi) -> None:
         super().__init__(abi)

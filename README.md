@@ -21,10 +21,11 @@
 ## Release Notes
 ### V0.1.0
  - V2 Dutch Order support (Ethereum mainnet): Encoder and Decoder
+ - V3 Dutch Order support (Unichain): Encoder, Decoder, and local resolution
  - Cosigner data and cosignature support
- - V2 order hashing, signer/cosigner recovery, and local resolution
+ - V2 and V3 order hashing, signer/cosigner recovery, and local resolution
  - Exclusive Dutch Order local resolution (`resolve_exclusive_dutch_order`)
- - V2 integration test
+ - V2 and V3 integration tests
 ### V0.0.3
  - Python 3.10 to 3.15 support (Python 3.8 and 3.9 dropped)
  - Python 3.10 typing and syntax modernization
@@ -301,3 +302,133 @@ decoded_order = decoder.decode(encoded_cosigned_order)
 encoded_input = V2DutchOrderEncoder.encode_execute(encoded_cosigned_order, signed_message.signature)
 ```
 Then include `encoded_input` in the transaction you sign and send to the V2 Dutch Order Reactor (`0x00000011F84B9aa48e5f8aA8B9897600006289Be` on Ethereum mainnet).
+
+### How to encode a V3 Dutch Order (Unichain)
+First, import the V3 classes:
+```python
+from uniswapx_sdk.encoder import (
+    V3DutchOrderEncoder,
+    get_nonce,
+)
+from uniswapx_sdk.types import (
+    NonlinearDutchDecay,
+    V3CosignerData,
+    V3DutchOrderInfo,
+    V3DutchOrderInput,
+    V3DutchOrderOutput,
+)
+```
+
+Then instantiate the order:
+```python
+order_info = V3DutchOrderInfo(
+    swapper="0x...",  # your account address
+    nonce=get_nonce(),
+    deadline=deadline,  # Unix timestamp after which the order won't be valid anymore.
+    cosigner=cosigner_address,  # the trusted cosigner address
+    starting_base_fee=starting_base_fee,  # block base fee used for the gas adjustment
+    # reactor defaults to the Unichain V3 Dutch Order Reactor
+)
+
+dutch_input = V3DutchOrderInput(
+    token=in_token_address,
+    start_amount=start_amount_in_wei,
+    curve=NonlinearDutchDecay(relative_blocks, relative_amounts),
+    max_amount=max_amount_in_wei,
+    adjustment_per_gwei_base_fee=adjustment_per_gwei_base_fee,
+)
+
+dutch_outputs = (
+    V3DutchOrderOutput(
+        token=out_token_address,  # or '0x0000000000000000000000000000000000000000' for native coin
+        start_amount=start_amount_in_wei,
+        curve=NonlinearDutchDecay(relative_blocks, relative_amounts),
+        recipient=recipient_address,
+        min_amount=min_amount_in_wei,
+        adjustment_per_gwei_base_fee=adjustment_per_gwei_base_fee,
+    ),
+)
+```
+`relative_blocks` is a sequence of up to 16 block offsets (packed as uint16), and `relative_amounts` is the signed change from `start_amount` at each point. For outputs, positive relative amounts decrease the output over time; for inputs, negative relative amounts increase the input over time.
+
+Encode the unsigned order and sign the Permit2 witness message:
+```python
+encoder = V3DutchOrderEncoder(chain_id)
+encoded_order, signable_message = encoder.encode_order(order_info, dutch_input, dutch_outputs)
+signed_message = your_account.sign_message(signable_message)
+```
+
+You can also retrieve the EIP-712 data and recover the swapper:
+```python
+permit_data = encoder.permit_data(order_info, dutch_input, dutch_outputs)
+swapper = encoder.get_signer(order_info, dutch_input, dutch_outputs, signed_message.signature)
+```
+
+### How to cosign a V3 Dutch Order
+The cosigner fills the auction parameters and signs them:
+```python
+cosigner_data = V3CosignerData(
+    decay_start_block=decay_start_block,
+    exclusive_filler=exclusive_filler_address,  # or '0x0000000000000000000000000000000000000000'
+    exclusivity_override_bps=override_bps,
+    input_override=input_override,  # 0 for no override
+    output_overrides=(output_override,),  # one value per output, 0 for no override
+)
+
+order_hash = encoder.order_hash(order_info, dutch_input, dutch_outputs)
+cosignature_hash = encoder.cosignature_hash(order_info, dutch_input, dutch_outputs, cosigner_data)
+# The cosigner signs the raw 32-byte digest (no EIP-191 prefix), matching the V3 reactor.
+cosignature = cosigner_account.unsafe_sign_hash(bytes.fromhex(cosignature_hash[2:])).signature
+
+encoded_cosigned_order, _ = encoder.encode_order(
+    order_info,
+    dutch_input,
+    dutch_outputs,
+    cosigner_data,
+    cosignature,
+)
+
+assert encoder.recover_cosigner(
+    order_info, dutch_input, dutch_outputs, cosigner_data, cosignature
+) == cosigner_address
+```
+
+### How to resolve a V3 Dutch Order
+You can resolve the order locally:
+```python
+from uniswapx_sdk.resolver import resolve_v3_dutch_order
+
+resolved_order = resolve_v3_dutch_order(
+    order_info,
+    dutch_input,
+    dutch_outputs,
+    cosigner_data,
+    current_block=block_number,
+    filler=filler_address,  # optional, used for the exclusivity override
+    block_base_fee=block_base_fee,  # required if a gas adjustment is set
+)
+```
+`resolved_order` contains the decayed input and output amounts, with cosigner overrides, gas adjustment, and exclusivity override applied. This is a local pricing calculation only; it does not validate the order.
+
+You can also quote the order on-chain with the OrderQuoter:
+```python
+from uniswapx_sdk.resolver import OrderResolver
+
+resolver = await OrderResolver.create(rpc_endpoint="https://...")
+resolved_order = await resolver.resolve(encoded_cosigned_order, signed_message.signature)
+await resolver.close()
+```
+
+### How to decode a V3 Dutch Order
+```python
+from uniswapx_sdk.decoder import V3DutchOrderDecoder
+
+decoder = V3DutchOrderDecoder()
+decoded_order = decoder.decode(encoded_cosigned_order)
+```
+
+### How to fill a V3 Dutch Order
+```python
+encoded_input = V3DutchOrderEncoder.encode_execute(encoded_cosigned_order, signed_message.signature)
+```
+Then include `encoded_input` in the transaction you sign and send to the V3 Dutch Order Reactor (`0x000000005aF66799D1a6317714D66800f9CA1406` on Unichain).

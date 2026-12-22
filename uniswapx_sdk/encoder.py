@@ -38,6 +38,14 @@ from uniswapx_sdk.constants import (
     v2_dutch_order_output_type_hash,
     v2_dutch_order_type_hash,
     v2_dutch_order_types,
+    v3_cosigner_data_abi,
+    v3_dutch_order_abi,
+    v3_dutch_order_decay_type_hash,
+    v3_dutch_order_info_type_hash,
+    v3_dutch_order_input_type_hash,
+    v3_dutch_order_output_type_hash,
+    v3_dutch_order_type_hash,
+    v3_dutch_order_types,
 )
 from uniswapx_sdk.types import (
     CosignerData,
@@ -46,9 +54,14 @@ from uniswapx_sdk.types import (
     ExclusiveDutchOrderInput,
     ExclusiveDutchOrderOutput,
     ExclusiveFiller,
+    NonlinearDutchDecay,
     V2DutchOrderInfo,
     V2DutchOrderInput,
     V2DutchOrderOutput,
+    V3CosignerData,
+    V3DutchOrderInfo,
+    V3DutchOrderInput,
+    V3DutchOrderOutput,
 )
 
 
@@ -424,6 +437,309 @@ class V2DutchOrderEncoder(Encoder):
         :param order_info: a valid instance of V2DutchOrderInfo
         :param dutch_input: a valid instance of V2DutchOrderInput
         :param dutch_outputs: a valid instance of tuple[V2DutchOrderOutput, ...]
+        :param cosigner_data: the cosigner data that was signed
+        :param cosignature: the cosigner's signature over the cosignature hash
+        :return: the recovered cosigner address
+        """
+        digest = bytes.fromhex(self.cosignature_hash(order_info, dutch_input, dutch_outputs, cosigner_data)[2:])
+        cosignature_bytes = _to_bytes(cosignature)
+        if len(cosignature_bytes) == 65 and cosignature_bytes[64] >= 27:
+            cosignature_bytes = cosignature_bytes[:64] + bytes([cosignature_bytes[64] - 27])
+        signature = keys.Signature(cosignature_bytes)
+        public_key = signature.recover_public_key_from_msg_hash(digest)
+        return public_key.to_checksum_address()
+
+
+def encode_relative_blocks(relative_blocks: Sequence[int]) -> int:
+    """
+    Pack relative blocks into a uint256, one uint16 per slot.
+    """
+    packed = 0
+    for i, block in enumerate(relative_blocks):
+        if not isinstance(block, int) or block < 0 or block > 0xFFFF:
+            raise ValueError(f"relativeBlock out of uint16 range: {block}")
+        packed |= block << (i * 16)
+    return packed
+
+
+def decode_relative_blocks(packed: int, count: int) -> tuple[int, ...]:
+    """
+    Unpack relative blocks from a uint256, one uint16 per slot.
+    """
+    return tuple((packed >> (i * 16)) & 0xFFFF for i in range(count))
+
+
+class V3DutchOrderEncoder(Encoder):
+    def __init__(
+            self,
+            chain_id: int,
+            order_abi: Sequence[str] = v3_dutch_order_abi,
+            permit2_address: ChecksumAddress | HexStr | str = default_permit2_address) -> None:
+        super().__init__(chain_id, order_abi, permit2_address)
+
+    @staticmethod
+    def _curve_args(curve: NonlinearDutchDecay) -> tuple[int, tuple[int, ...]]:
+        return encode_relative_blocks(curve.relative_blocks), tuple(curve.relative_amounts)
+
+    @classmethod
+    def _create_args(
+            cls,
+            order_info: V3DutchOrderInfo,
+            dutch_input: V3DutchOrderInput,
+            dutch_outputs: tuple[V3DutchOrderOutput, ...],
+            cosigner_data: V3CosignerData = V3CosignerData(0),
+            cosignature: bytes | HexStr | HexBytes = b"") -> tuple[Any, ...]:
+        args = [(
+            order_info.reactor,
+            order_info.swapper,
+            order_info.nonce,
+            order_info.deadline,
+            order_info.validation_callback,
+            order_info.validation_data,
+        ), order_info.cosigner, order_info.starting_base_fee, (
+            dutch_input.token,
+            dutch_input.start_amount,
+            cls._curve_args(dutch_input.curve),
+            dutch_input.max_amount,
+            dutch_input.adjustment_per_gwei_base_fee,
+        ), tuple(
+            (
+                output.token,
+                output.start_amount,
+                cls._curve_args(output.curve),
+                output.recipient,
+                output.min_amount,
+                output.adjustment_per_gwei_base_fee,
+            )
+            for output in dutch_outputs
+        ), (
+            cosigner_data.decay_start_block,
+            cosigner_data.exclusive_filler,
+            cosigner_data.exclusivity_override_bps,
+            cosigner_data.input_override,
+            tuple(cosigner_data.output_overrides),
+        ), _to_bytes(cosignature)]
+        return tuple(args)
+
+    def encode_order(
+            self,
+            order_info: V3DutchOrderInfo,
+            dutch_input: V3DutchOrderInput,
+            dutch_outputs: tuple[V3DutchOrderOutput, ...],
+            cosigner_data: V3CosignerData = V3CosignerData(0),
+            cosignature: bytes | HexStr | HexBytes = b"") -> tuple[bytes, SignableMessage]:
+        """
+        Encode a V3 Dutch order (unsigned or cosigned) and build the swapper's Permit2 signable message.
+        :param order_info: a valid instance of V3DutchOrderInfo
+        :param dutch_input: a valid instance of V3DutchOrderInput
+        :param dutch_outputs: a valid instance of tuple[V3DutchOrderOutput, ...]
+        :param cosigner_data: optional cosigner data; defaults to zero values
+        :param cosignature: optional cosigner signature; empty for an unsigned order
+        :return: the encoded order as bytes and the swapper's SignableMessage
+        """
+        args = self._create_args(order_info, dutch_input, dutch_outputs, cosigner_data, cosignature)
+        encoded_order = self.encode([args, ])
+        message = self._create_signable_message(order_info, dutch_input, dutch_outputs)
+        return encoded_order, message
+
+    @classmethod
+    def _create_message_data(
+            cls,
+            order_info: V3DutchOrderInfo,
+            dutch_input: V3DutchOrderInput,
+            dutch_outputs: tuple[V3DutchOrderOutput, ...]) -> dict[str, Any]:
+        order_info_data = asdict(order_info)
+        cosigner = order_info_data.pop("cosigner")
+        starting_base_fee = order_info_data.pop("starting_base_fee")
+        order_info_data["additionalValidationContract"] = order_info_data.pop("validation_callback")
+        order_info_data["additionalValidationData"] = order_info_data.pop("validation_data")
+
+        def curve_data(curve: NonlinearDutchDecay) -> dict[str, Any]:
+            return {
+                "relativeBlocks": encode_relative_blocks(curve.relative_blocks),
+                "relativeAmounts": list(curve.relative_amounts),
+            }
+
+        base_input = {
+            "token": dutch_input.token,
+            "startAmount": dutch_input.start_amount,
+            "curve": curve_data(dutch_input.curve),
+            "maxAmount": dutch_input.max_amount,
+            "adjustmentPerGweiBaseFee": dutch_input.adjustment_per_gwei_base_fee,
+        }
+        base_outputs = [
+            {
+                "token": output.token,
+                "startAmount": output.start_amount,
+                "curve": curve_data(output.curve),
+                "recipient": output.recipient,
+                "minAmount": output.min_amount,
+                "adjustmentPerGweiBaseFee": output.adjustment_per_gwei_base_fee,
+            }
+            for output in dutch_outputs
+        ]
+        return {
+            "info": order_info_data,
+            "cosigner": cosigner,
+            "startingBaseFee": starting_base_fee,
+            "baseInput": base_input,
+            "baseOutputs": base_outputs,
+        }
+
+    def permit_data(
+            self,
+            order_info: V3DutchOrderInfo,
+            dutch_input: V3DutchOrderInput,
+            dutch_outputs: tuple[V3DutchOrderOutput, ...]) -> dict[str, Any]:
+        domain_data = dict(permit2_domain_data)
+        domain_data["chainId"] = self.chain_id
+        domain_data["verifyingContract"] = self.permit2_address
+        witness_data = self._create_message_data(order_info, dutch_input, dutch_outputs)
+        message_data = {
+            "permitted": {
+                "token": dutch_input.token,
+                "amount": dutch_input.max_amount,
+            },
+            "spender": order_info.reactor,
+            "nonce": order_info.nonce,
+            "deadline": order_info.deadline,
+            "witness": witness_data,
+        }
+        return {
+            "domain": domain_data,
+            "types": v3_dutch_order_types,
+            "values": message_data,
+        }
+
+    def _create_signable_message(
+            self,
+            order_info: V3DutchOrderInfo,
+            dutch_input: V3DutchOrderInput,
+            dutch_outputs: tuple[V3DutchOrderOutput, ...]) -> SignableMessage:
+        permit_data = self.permit_data(order_info, dutch_input, dutch_outputs)
+        return self.create_signable_message(permit_data["types"], permit_data["values"])
+
+    def get_signer(
+            self,
+            order_info: V3DutchOrderInfo,
+            dutch_input: V3DutchOrderInput,
+            dutch_outputs: tuple[V3DutchOrderOutput, ...],
+            signature: bytes | HexStr | HexBytes) -> ChecksumAddress:
+        """
+        Recover the swapper address from the swapper's Permit2 witness signature.
+        :param order_info: a valid instance of V3DutchOrderInfo
+        :param dutch_input: a valid instance of V3DutchOrderInput
+        :param dutch_outputs: a valid instance of tuple[V3DutchOrderOutput, ...]
+        :param signature: the swapper's signature over the signable message
+        :return: the recovered swapper address
+        """
+        signable_message = self._create_signable_message(order_info, dutch_input, dutch_outputs)
+        return cast(ChecksumAddress, Account.recover_message(signable_message, signature=_to_bytes(signature)))
+
+    @staticmethod
+    def _curve_hash(curve: NonlinearDutchDecay) -> bytes:
+        relative_amounts_hash = keccak(
+            b"".join(int(amount).to_bytes(32, "big", signed=True) for amount in curve.relative_amounts)
+        )
+        return keccak(encode(
+            ["bytes32", "uint256", "bytes32"],
+            [
+                v3_dutch_order_decay_type_hash,
+                encode_relative_blocks(curve.relative_blocks),
+                relative_amounts_hash,
+            ],
+        ))
+
+    def order_hash(
+            self,
+            order_info: V3DutchOrderInfo,
+            dutch_input: V3DutchOrderInput,
+            dutch_outputs: tuple[V3DutchOrderOutput, ...]) -> HexStr:
+        order_info_hash = keccak(encode(
+            ["bytes32", "address", "address", "uint256", "uint256", "address", "bytes32"],
+            [
+                v3_dutch_order_info_type_hash,
+                order_info.reactor,
+                order_info.swapper,
+                order_info.nonce,
+                order_info.deadline,
+                order_info.validation_callback,
+                keccak(order_info.validation_data),
+            ],
+        ))
+        input_hash = keccak(encode(
+            ["bytes32", "address", "uint256", "bytes32", "uint256", "uint256"],
+            [
+                v3_dutch_order_input_type_hash,
+                dutch_input.token,
+                dutch_input.start_amount,
+                self._curve_hash(dutch_input.curve),
+                dutch_input.max_amount,
+                dutch_input.adjustment_per_gwei_base_fee,
+            ],
+        ))
+        output_hashes = b"".join(
+            keccak(encode(
+                ["bytes32", "address", "uint256", "bytes32", "address", "uint256", "uint256"],
+                [
+                    v3_dutch_order_output_type_hash,
+                    output.token,
+                    output.start_amount,
+                    self._curve_hash(output.curve),
+                    output.recipient,
+                    output.min_amount,
+                    output.adjustment_per_gwei_base_fee,
+                ],
+            ))
+            for output in dutch_outputs
+        )
+        outputs_hash = keccak(output_hashes)
+        order_hash = keccak(encode(
+            ["bytes32", "bytes32", "address", "uint256", "bytes32", "bytes32"],
+            [
+                v3_dutch_order_type_hash,
+                order_info_hash,
+                order_info.cosigner,
+                order_info.starting_base_fee,
+                input_hash,
+                outputs_hash,
+            ],
+        ))
+        return HexStr("0x" + order_hash.hex())
+
+    def cosignature_hash(
+            self,
+            order_info: V3DutchOrderInfo,
+            dutch_input: V3DutchOrderInput,
+            dutch_outputs: tuple[V3DutchOrderOutput, ...],
+            cosigner_data: V3CosignerData) -> HexStr:
+        order_hash = bytes.fromhex(self.order_hash(order_info, dutch_input, dutch_outputs)[2:])
+        chain_id = int(self.chain_id).to_bytes(32, "big")
+        cosigner_data_encoded = encode(
+            v3_cosigner_data_abi,
+            [(
+                cosigner_data.decay_start_block,
+                cosigner_data.exclusive_filler,
+                cosigner_data.exclusivity_override_bps,
+                cosigner_data.input_override,
+                tuple(cosigner_data.output_overrides),
+            )],
+        )
+        digest = keccak(order_hash + chain_id + cosigner_data_encoded)
+        return HexStr("0x" + digest.hex())
+
+    def recover_cosigner(
+            self,
+            order_info: V3DutchOrderInfo,
+            dutch_input: V3DutchOrderInput,
+            dutch_outputs: tuple[V3DutchOrderOutput, ...],
+            cosigner_data: V3CosignerData,
+            cosignature: bytes | HexStr | HexBytes) -> ChecksumAddress:
+        """
+        Recover the cosigner address from the cosignature over the cosigner data.
+        :param order_info: a valid instance of V3DutchOrderInfo
+        :param dutch_input: a valid instance of V3DutchOrderInput
+        :param dutch_outputs: a valid instance of tuple[V3DutchOrderOutput, ...]
         :param cosigner_data: the cosigner data that was signed
         :param cosignature: the cosigner's signature over the cosignature hash
         :return: the recovered cosigner address

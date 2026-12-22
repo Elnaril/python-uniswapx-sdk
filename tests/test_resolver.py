@@ -1,9 +1,11 @@
 import os
+from unittest.mock import MagicMock
 
 from eth_typing.encoding import HexStr
 from eth_utils.conversions import to_bytes
 import pytest
 from web3 import AsyncWeb3
+from web3.exceptions import ContractLogicError
 
 from tests.test_v1_codec import (
     decay_time_1,
@@ -22,6 +24,11 @@ from tests.test_v2_codec import (
     TOKEN_OUT,
     ZERO_ADDRESS,
 )
+from tests.test_v3_codec import cosigner_data as v3_cosigner_data
+from tests.test_v3_codec import decode_real_v3_order
+from tests.test_v3_codec import dutch_input as v3_dutch_input
+from tests.test_v3_codec import dutch_outputs as v3_dutch_outputs
+from tests.test_v3_codec import order_info as v3_order_info
 from uniswapx_sdk.constants import order_quoter_address
 from uniswapx_sdk.exceptions import order_validation_exceptions
 from uniswapx_sdk.resolver import (
@@ -29,6 +36,7 @@ from uniswapx_sdk.resolver import (
     OrderResolver,
     resolve_exclusive_dutch_order,
     resolve_v2_dutch_order,
+    resolve_v3_dutch_order,
 )
 from uniswapx_sdk.types import (
     CosignerData,
@@ -37,6 +45,11 @@ from uniswapx_sdk.types import (
     ExclusiveDutchOrderInput,
     ExclusiveDutchOrderOutput,
     ExclusiveFiller,
+    NonlinearDutchDecay,
+    V3CosignerData,
+    V3DutchOrderInfo,
+    V3DutchOrderInput,
+    V3DutchOrderOutput,
 )
 
 
@@ -387,3 +400,318 @@ def test_get_decayed_amount():
     assert get_decayed_amount(1000, 900, 100, 200, 200) == 900
     assert get_decayed_amount(1000, 900, 100, 200, 201) == 900
     assert get_decayed_amount(900, 1000, 100, 200, 150) == 950
+    with pytest.raises(ValueError, match="EndTimeBeforeStartTime"):
+        get_decayed_amount(1000, 900, 200, 100, 150)
+
+
+def test_v3_resolve():
+    assert resolve_v3_dutch_order(
+        v3_order_info, v3_dutch_input, v3_dutch_outputs, v3_cosigner_data, 20671220
+    ) == {
+        "input": {"token": TOKEN_IN, "amount": 2121000},
+        "outputs": [{"token": TOKEN_OUT, "amount": 2121000}],
+    }
+    assert resolve_v3_dutch_order(
+        v3_order_info, v3_dutch_input, v3_dutch_outputs, v3_cosigner_data, 20671221
+    ) == {
+        "input": {"token": TOKEN_IN, "amount": 2121000},
+        "outputs": [{"token": TOKEN_OUT, "amount": 2121000}],
+    }
+    assert resolve_v3_dutch_order(
+        v3_order_info, v3_dutch_input, v3_dutch_outputs, v3_cosigner_data, 20671223
+    ) == {
+        "input": {"token": TOKEN_IN, "amount": 2121002},
+        "outputs": [{"token": TOKEN_OUT, "amount": 2120998}],
+    }
+    assert resolve_v3_dutch_order(
+        v3_order_info, v3_dutch_input, v3_dutch_outputs, v3_cosigner_data, 20671230
+    ) == {
+        "input": {"token": TOKEN_IN, "amount": 2121004},
+        "outputs": [{"token": TOKEN_OUT, "amount": 2120996}],
+    }
+
+
+def test_v3_resolve_with_cosigner_overrides():
+    overrides = V3CosignerData(20671221, ZERO_ADDRESS, 0, 2121000, (2163420,))
+    assert resolve_v3_dutch_order(
+        v3_order_info, v3_dutch_input, v3_dutch_outputs, overrides, 20671220
+    ) == {
+        "input": {"token": TOKEN_IN, "amount": 2121000},
+        "outputs": [{"token": TOKEN_OUT, "amount": 2163420}],
+    }
+    assert resolve_v3_dutch_order(
+        v3_order_info, v3_dutch_input, v3_dutch_outputs, overrides, 20671223
+    ) == {
+        "input": {"token": TOKEN_IN, "amount": 2121002},
+        "outputs": [{"token": TOKEN_OUT, "amount": 2163418}],
+    }
+
+
+def test_v3_resolve_with_exclusivity():
+    exclusive_filler = "0x0000000000000000000000000000000000000001"
+    exclusive_cosigner_data = V3CosignerData(20671221, exclusive_filler, 100, 0, (0,))
+    assert resolve_v3_dutch_order(
+        v3_order_info, v3_dutch_input, v3_dutch_outputs, exclusive_cosigner_data, 20671220, filler=exclusive_filler
+    ) == {
+        "input": {"token": TOKEN_IN, "amount": 2121000},
+        "outputs": [{"token": TOKEN_OUT, "amount": 2121000}],
+    }
+    assert resolve_v3_dutch_order(
+        v3_order_info, v3_dutch_input, v3_dutch_outputs, exclusive_cosigner_data, 20671220, filler=SWAPPER.address
+    ) == {
+        "input": {"token": TOKEN_IN, "amount": 2121000},
+        "outputs": [{"token": TOKEN_OUT, "amount": 2142210}],
+    }
+    assert resolve_v3_dutch_order(
+        v3_order_info, v3_dutch_input, v3_dutch_outputs, exclusive_cosigner_data, 20671222, filler=SWAPPER.address
+    ) == {
+        "input": {"token": TOKEN_IN, "amount": 2121001},
+        "outputs": [{"token": TOKEN_OUT, "amount": 2120999}],
+    }
+    assert resolve_v3_dutch_order(
+        v3_order_info, v3_dutch_input, v3_dutch_outputs, exclusive_cosigner_data, 20671220
+    ) == {
+        "input": {"token": TOKEN_IN, "amount": 2121000},
+        "outputs": [{"token": TOKEN_OUT, "amount": 2142210}],
+    }
+    strict_cosigner_data = V3CosignerData(20671221, exclusive_filler, 0, 0, (0,))
+    with pytest.raises(ValueError, match="NoExclusiveOverride"):
+        resolve_v3_dutch_order(
+            v3_order_info, v3_dutch_input, v3_dutch_outputs, strict_cosigner_data, 20671220, filler=SWAPPER.address
+        )
+
+
+def test_v3_resolve_invalid_cosigner_overrides():
+    with pytest.raises(ValueError, match="InvalidCosignerInput"):
+        resolve_v3_dutch_order(
+            v3_order_info,
+            v3_dutch_input,
+            v3_dutch_outputs,
+            V3CosignerData(20671221, ZERO_ADDRESS, 0, 2121001, (0,)),
+            20671220,
+        )
+    with pytest.raises(ValueError, match="InvalidCosignerOutput"):
+        resolve_v3_dutch_order(
+            v3_order_info,
+            v3_dutch_input,
+            v3_dutch_outputs,
+            V3CosignerData(20671221, ZERO_ADDRESS, 0, 0, (0, 0)),
+            20671220,
+        )
+    with pytest.raises(ValueError, match="InvalidCosignerOutput"):
+        resolve_v3_dutch_order(
+            v3_order_info,
+            v3_dutch_input,
+            v3_dutch_outputs,
+            V3CosignerData(20671221, ZERO_ADDRESS, 0, 0, (2120999,)),
+            20671220,
+        )
+
+
+def test_v3_resolve_gas_adjustment():
+    one_gwei = 10**9
+    drain_amount = 1_000_000
+    gas_order_info = V3DutchOrderInfo(
+        swapper=v3_order_info.swapper,
+        nonce=v3_order_info.nonce,
+        deadline=v3_order_info.deadline,
+        cosigner=v3_order_info.cosigner,
+        starting_base_fee=2 * one_gwei,
+    )
+    gas_input = V3DutchOrderInput(TOKEN_IN, 1, NonlinearDutchDecay((), ()), 1, 0)
+    gas_outputs = (
+        V3DutchOrderOutput(TOKEN_OUT, 1, NonlinearDutchDecay((), ()), SWAPPER.address, 1, drain_amount - 1),
+    )
+    gas_cosigner_data = V3CosignerData(20671221, ZERO_ADDRESS, 0, 0, (0,))
+    assert resolve_v3_dutch_order(
+        gas_order_info,
+        gas_input,
+        gas_outputs,
+        gas_cosigner_data,
+        20671222,
+        block_base_fee=one_gwei,
+    ) == {
+        "input": {"token": TOKEN_IN, "amount": 1},
+        "outputs": [{"token": TOKEN_OUT, "amount": drain_amount}],
+    }
+
+    with pytest.raises(ValueError, match="block_base_fee"):
+        resolve_v3_dutch_order(
+            gas_order_info, gas_input, gas_outputs, gas_cosigner_data, 20671221
+        )
+
+    int256_max = 2**255 - 1
+    overflow_order_info = V3DutchOrderInfo(
+        swapper=v3_order_info.swapper,
+        nonce=v3_order_info.nonce,
+        deadline=v3_order_info.deadline,
+        cosigner=v3_order_info.cosigner,
+        starting_base_fee=int256_max + 2,
+    )
+    no_adjustment_outputs = (
+        V3DutchOrderOutput(TOKEN_OUT, 1, NonlinearDutchDecay((), ()), SWAPPER.address, 1, 0),
+    )
+    with pytest.raises(ValueError, match="SafeCast: int256 overflow"):
+        resolve_v3_dutch_order(
+            overflow_order_info, gas_input, no_adjustment_outputs, gas_cosigner_data, 20671221, block_base_fee=1
+        )
+    assert resolve_v3_dutch_order(
+        overflow_order_info, gas_input, no_adjustment_outputs, gas_cosigner_data, 20671221, block_base_fee=2
+    ) == {
+        "input": {"token": TOKEN_IN, "amount": 1},
+        "outputs": [{"token": TOKEN_OUT, "amount": 1}],
+    }
+    assert resolve_v3_dutch_order(
+        overflow_order_info, gas_input, no_adjustment_outputs, gas_cosigner_data, 20671221
+    ) == {
+        "input": {"token": TOKEN_IN, "amount": 1},
+        "outputs": [{"token": TOKEN_OUT, "amount": 1}],
+    }
+
+
+def test_v3_resolve_invalid_decay_curve():
+    too_many_points = NonlinearDutchDecay(tuple(range(1, 18)), tuple(range(1, 18)))
+    invalid_input = V3DutchOrderInput(TOKEN_IN, 1000, too_many_points, 1000, 0)
+    with pytest.raises(ValueError, match="InvalidDecayCurve"):
+        resolve_v3_dutch_order(
+            v3_order_info, invalid_input, v3_dutch_outputs, v3_cosigner_data, 20671220
+        )
+    mismatched_curve = NonlinearDutchDecay((1, 2), (1,))
+    invalid_input = V3DutchOrderInput(TOKEN_IN, 1000, mismatched_curve, 1000, 0)
+    with pytest.raises(ValueError, match="InvalidDecayCurve"):
+        resolve_v3_dutch_order(
+            v3_order_info, invalid_input, v3_dutch_outputs, v3_cosigner_data, 20671220
+        )
+
+
+def test_v3_resolve_real_order():
+    real_order_info, real_dutch_input, real_dutch_outputs, real_cosigner_data, _ = decode_real_v3_order()
+    assert resolve_v3_dutch_order(
+        real_order_info,
+        real_dutch_input,
+        real_dutch_outputs,
+        real_cosigner_data,
+        66922191,
+        filler=real_cosigner_data.exclusive_filler,
+    ) == {
+        "input": {"token": "0x9151434b16b9763660705744891fA906F660EcC5", "amount": 94462048},
+        "outputs": [{"token": "0x8f187aA05619a017077f5308904739877ce9eA21", "amount": 21185833286229784596}],
+    }
+    assert resolve_v3_dutch_order(
+        real_order_info,
+        real_dutch_input,
+        real_dutch_outputs,
+        real_cosigner_data,
+        66922191,
+        filler=SWAPPER.address,
+    )["outputs"][0]["amount"] == 21238797869445359058
+
+
+def test_v3_resolve_linear_decay():
+    cosigner_data = V3CosignerData(100, ZERO_ADDRESS, 0, 0, (0,))
+    # Input curve with a negative relative amount: input increases over time.
+    dutch_input = V3DutchOrderInput(TOKEN_IN, 1000, NonlinearDutchDecay((10,), (-10,)), 2000, 0)
+    # Output curve with a positive relative amount: output decreases over time.
+    dutch_outputs = (
+        V3DutchOrderOutput(TOKEN_OUT, 1000, NonlinearDutchDecay((10,), (10,)), SWAPPER.address, 0, 0),
+    )
+    assert resolve_v3_dutch_order(
+        v3_order_info, dutch_input, dutch_outputs, cosigner_data, 105
+    ) == {
+        "input": {"token": TOKEN_IN, "amount": 1005},
+        "outputs": [{"token": TOKEN_OUT, "amount": 995}],
+    }
+    # Input curve with a positive relative amount: input decreases over time.
+    dutch_input = V3DutchOrderInput(TOKEN_IN, 1000, NonlinearDutchDecay((10,), (10,)), 2000, 0)
+    # Output curve with a negative relative amount: output increases over time.
+    dutch_outputs = (
+        V3DutchOrderOutput(TOKEN_OUT, 1000, NonlinearDutchDecay((10,), (-10,)), SWAPPER.address, 0, 0),
+    )
+    assert resolve_v3_dutch_order(
+        v3_order_info, dutch_input, dutch_outputs, cosigner_data, 105
+    ) == {
+        "input": {"token": TOKEN_IN, "amount": 995},
+        "outputs": [{"token": TOKEN_OUT, "amount": 1005}],
+    }
+    # Output decay larger than the start amount: bounded by min_amount.
+    dutch_outputs = (
+        V3DutchOrderOutput(TOKEN_OUT, 1, NonlinearDutchDecay((10,), (10,)), SWAPPER.address, 0, 0),
+    )
+    assert resolve_v3_dutch_order(
+        v3_order_info, dutch_input, dutch_outputs, cosigner_data, 105
+    )["outputs"][0]["amount"] == 0
+    # Output decay with a negative relative amount that would overflow uint256: bounded by max.
+    uint256_max = 2**256 - 1
+    dutch_outputs = (
+        V3DutchOrderOutput(TOKEN_OUT, uint256_max, NonlinearDutchDecay((10,), (-10,)), SWAPPER.address, 0, 0),
+    )
+    assert resolve_v3_dutch_order(
+        v3_order_info, dutch_input, dutch_outputs, cosigner_data, 105
+    )["outputs"][0]["amount"] == uint256_max
+
+
+def test_v3_resolve_positive_gas_adjustment():
+    one_gwei = 10**9
+    order_info = V3DutchOrderInfo(
+        swapper=v3_order_info.swapper,
+        nonce=v3_order_info.nonce,
+        deadline=v3_order_info.deadline,
+        cosigner=v3_order_info.cosigner,
+        starting_base_fee=2 * one_gwei,
+    )
+    dutch_input = V3DutchOrderInput(TOKEN_IN, 1000, NonlinearDutchDecay((), ()), 2000, 1)
+    dutch_outputs = (
+        V3DutchOrderOutput(TOKEN_OUT, 2000, NonlinearDutchDecay((), ()), SWAPPER.address, 0, 1),
+    )
+    cosigner_data = V3CosignerData(100, ZERO_ADDRESS, 0, 0, (0,))
+    assert resolve_v3_dutch_order(
+        order_info,
+        dutch_input,
+        dutch_outputs,
+        cosigner_data,
+        105,
+        block_base_fee=3 * one_gwei,
+    ) == {
+        "input": {"token": TOKEN_IN, "amount": 1001},
+        "outputs": [{"token": TOKEN_OUT, "amount": 1999}],
+    }
+    int256_max = 2**255 - 1
+    overflow_order_info = V3DutchOrderInfo(
+        swapper=v3_order_info.swapper,
+        nonce=v3_order_info.nonce,
+        deadline=v3_order_info.deadline,
+        cosigner=v3_order_info.cosigner,
+        starting_base_fee=0,
+    )
+    with pytest.raises(ValueError, match="SafeCast: int256 overflow"):
+        resolve_v3_dutch_order(
+            overflow_order_info,
+            dutch_input,
+            dutch_outputs,
+            cosigner_data,
+            105,
+            block_base_fee=int256_max + 2,
+        )
+
+
+@pytest.mark.asyncio
+async def test_order_resolver_contract_logic_error():
+    resolver = OrderResolver(MagicMock(), 1)
+
+    class FakeCall:
+        async def call(self, block_identifier="latest"):
+            raise ContractLogicError("some error")
+
+    class FakeQuote:
+        def __call__(self, *args, **kwargs):
+            return FakeCall()
+
+    class FakeFunctions:
+        quote = FakeQuote()
+
+    class FakeQuoter:
+        functions = FakeFunctions()
+
+    resolver._quoter = FakeQuoter()
+    with pytest.raises(ContractLogicError, match="some error"):
+        await resolver.resolve(HexStr("0x"), HexStr("0x"))

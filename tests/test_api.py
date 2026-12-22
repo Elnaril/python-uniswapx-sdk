@@ -7,12 +7,15 @@ from tests.resources import (
     exclusive_dutch_order,
     limit_order,
     v2_dutch_order,
+    v3_dutch_order,
 )
 from uniswapx_sdk.api import UniswapXAPI
 from uniswapx_sdk.decoder import (
     ExclusiveDutchOrderDecoder,
     V2DutchOrderDecoder,
+    V3DutchOrderDecoder,
 )
+from uniswapx_sdk.encoder import encode_relative_blocks
 
 
 # https://api.uniswap.org/v2/orders?limit=10&sortKey=createdAt&desc=true&chainId=1
@@ -73,11 +76,50 @@ def check_v2_order(v2_order):
     return True
 
 
+def check_v3_order(v3_order):
+    decoded_order = V3DutchOrderDecoder().decode(v3_order["encodedOrder"])[0]
+    decoded_info = decoded_order[0]
+    if "swapper" in v3_order:
+        assert Web3.to_checksum_address(decoded_info[1]) == Web3.to_checksum_address(v3_order["swapper"])
+    if "nonce" in v3_order:
+        assert decoded_info[2] == int(v3_order["nonce"])
+    assert decoded_order[2] == int(v3_order["startingBaseFee"])
+    decoded_input = decoded_order[3]
+    expected_input = v3_order["input"]
+    assert Web3.to_checksum_address(decoded_input[0]) == Web3.to_checksum_address(expected_input["token"])
+    assert decoded_input[1] == int(expected_input["startAmount"])
+    assert decoded_input[2][0] == encode_relative_blocks(expected_input["curve"]["relativeBlocks"])
+    assert decoded_input[2][1] == tuple(int(amount) for amount in expected_input["curve"]["relativeAmounts"])
+    assert decoded_input[3] == int(expected_input["maxAmount"])
+    assert decoded_input[4] == int(expected_input["adjustmentPerGweiBaseFee"])
+    decoded_outputs = decoded_order[4]
+    assert len(decoded_outputs) == len(v3_order["outputs"])
+    for decoded_output, expected_output in zip(decoded_outputs, v3_order["outputs"]):
+        assert Web3.to_checksum_address(decoded_output[0]) == Web3.to_checksum_address(expected_output["token"])
+        assert decoded_output[1] == int(expected_output["startAmount"])
+        assert decoded_output[2][0] == encode_relative_blocks(expected_output["curve"]["relativeBlocks"])
+        assert decoded_output[2][1] == tuple(int(amount) for amount in expected_output["curve"]["relativeAmounts"])
+        assert Web3.to_checksum_address(decoded_output[3]) == Web3.to_checksum_address(expected_output["recipient"])
+        assert decoded_output[4] == int(expected_output["minAmount"])
+        assert decoded_output[5] == int(expected_output["adjustmentPerGweiBaseFee"])
+    decoded_cosigner_data = decoded_order[5]
+    expected_cosigner_data = v3_order["cosignerData"]
+    assert decoded_cosigner_data[0] == expected_cosigner_data["decayStartBlock"]
+    assert (
+        Web3.to_checksum_address(decoded_cosigner_data[1])
+        == Web3.to_checksum_address(expected_cosigner_data["exclusiveFiller"])
+    )
+    assert decoded_cosigner_data[3] == int(expected_cosigner_data["inputOverride"])
+    assert decoded_cosigner_data[4] == tuple(int(override) for override in expected_cosigner_data["outputOverrides"])
+    assert to_hex(decoded_order[6]) == v3_order["cosignature"]
+    return True
+
+
 @pytest.mark.asyncio(loop_scope="session")
 @pytest.mark.parametrize(
-    "order_status, limit, order_hash, order_type, expected_order_count, expected_order, order_checker",
+    "order_status, limit, order_hash, order_type, expected_order_count, expected_order, order_checker, chain_id",
     (
-        ("filled", 12, None, None, 12, None, None),
+        ("filled", 12, None, None, 12, None, None, 1),
         (
             "filled",
             10,
@@ -86,6 +128,7 @@ def check_v2_order(v2_order):
             1,
             exclusive_dutch_order,
             check_v1_order,
+            1,
         ),
         (
             "filled",
@@ -95,6 +138,7 @@ def check_v2_order(v2_order):
             1,
             v2_dutch_order,
             check_v2_order,
+            1,
         ),
         (
             "filled",
@@ -104,6 +148,17 @@ def check_v2_order(v2_order):
             1,
             limit_order,
             check_v1_order,
+            1,
+        ),
+        (
+            "filled",
+            10,
+            "0x717e86dcb29a97c647664073b5cb03d0fb43d12b1af600802ede1a96f20c4a79",
+            None,
+            1,
+            v3_dutch_order,
+            check_v3_order,
+            130,
         ),
     )
 )
@@ -114,8 +169,9 @@ async def test_get_orders(
         order_type,
         expected_order_count,
         expected_order,
-        order_checker):
-    api = UniswapXAPI(1)
+        order_checker,
+        chain_id):
+    api = UniswapXAPI(chain_id)
     kwargs = {}
     if order_hash:
         kwargs["orderHash"] = order_hash

@@ -67,7 +67,7 @@ order_validation_exceptions: dict[str | None, Callable[..., OrderValidationError
     "0x815e1d64": InvalidSignatureError,
     "0x4be6321b": InvalidSignatureError,  # InvalidSignatureLength() (Permit2)
     "0xb0669cbc": InvalidSignatureError,  # InvalidContractSignature() (Permit2)
-    "0xd7815be1": InvalidCosignatureError,  # InvalidCosignature() (V2DutchOrderReactor)
+    "0xd7815be1": InvalidCosignatureError,  # InvalidCosignature() (V2/V3DutchOrderReactor)
     "0x756688fe": NonceUsedError,
     "0x302e5b7c": InvalidOrderFieldsError,
     "0x773a6187": InvalidOrderFieldsError,
@@ -76,8 +76,12 @@ order_validation_exceptions: dict[str | None, Callable[..., OrderValidationError
     "0x7c1f8113": InvalidOrderFieldsError,
     "0x43133453": InvalidOrderFieldsError,
     "0x48fee69c": InvalidOrderFieldsError,
-    "0xac9143e7": InvalidOrderFieldsError,  # InvalidCosignerInput() (V2DutchOrderReactor)
-    "0xa305df82": InvalidOrderFieldsError,  # InvalidCosignerOutput() (V2DutchOrderReactor)
+    "0xac9143e7": InvalidOrderFieldsError,  # InvalidCosignerInput() (V2/V3DutchOrderReactor)
+    "0xa305df82": InvalidOrderFieldsError,  # InvalidCosignerOutput() (V2/V3DutchOrderReactor)
+    "0x0e996766": InvalidOrderFieldsError,  # InvalidDecayCurve() (V3DutchOrderReactor)
+    "0x4e23d035": InvalidOrderFieldsError,  # IndexOutOfBounds() (V3DutchOrderReactor)
+    "0xb08ce5b3": ExpiredOrderError,  # DeadlineReached() (V3DutchOrderReactor)
+    "0xf4b3b1bc": InsufficientFundsError,  # NativeTransferFailed()
     "0xfff08303": InvalidOrderFieldsError,  # DuplicateFeeOutput(address)
     "0x82e75656": InvalidOrderFieldsError,  # FeeTooLarge(address,uint256,address)
     "0xeddf07f5": InvalidOrderFieldsError,  # InvalidFeeToken(address)
