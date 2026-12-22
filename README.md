@@ -26,6 +26,7 @@
  - V2 and V3 order hashing, signer/cosigner recovery, and local resolution
  - Exclusive Dutch Order local resolution (`resolve_exclusive_dutch_order`)
  - V2 and V3 integration tests
+ - Bring coverage to 100%
 ### V0.0.3
  - Python 3.10 to 3.15 support (Python 3.8 and 3.9 dropped)
  - Python 3.10 typing and syntax modernization
