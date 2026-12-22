@@ -5,7 +5,10 @@ from eth_typing.encoding import HexStr
 from eth_utils.conversions import to_bytes
 import pytest
 from web3 import AsyncWeb3
-from web3.exceptions import ContractLogicError
+from web3.exceptions import (
+    ContractCustomError,
+    ContractLogicError,
+)
 
 from tests.test_v1_codec import (
     decay_time_1,
@@ -30,7 +33,12 @@ from tests.test_v3_codec import dutch_input as v3_dutch_input
 from tests.test_v3_codec import dutch_outputs as v3_dutch_outputs
 from tests.test_v3_codec import order_info as v3_order_info
 from uniswapx_sdk.constants import order_quoter_address
-from uniswapx_sdk.exceptions import order_validation_exceptions
+from uniswapx_sdk.exceptions import (
+    ExclusivityPeriodError,
+    InvalidOrderFieldsError,
+    order_validation_exceptions,
+    ValidationFailedError,
+)
 from uniswapx_sdk.resolver import (
     get_decayed_amount,
     OrderResolver,
@@ -715,3 +723,37 @@ async def test_order_resolver_contract_logic_error():
     resolver._quoter = FakeQuoter()
     with pytest.raises(ContractLogicError, match="some error"):
         await resolver.resolve(HexStr("0x"), HexStr("0x"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "selector, expected_exception, expected_info",
+    (
+        ("0x302e5b7c", InvalidOrderFieldsError, "Invalid Order Fields"),
+        ("0x0a0b0d79", ValidationFailedError, "Validation Failed"),
+        ("0xb9ec1e96", ExclusivityPeriodError, "Exclusivity Period"),
+    ),
+)
+async def test_order_resolver_custom_error(selector, expected_exception, expected_info):
+    resolver = OrderResolver(MagicMock(), 1)
+
+    class FakeCall:
+        async def call(self, block_identifier="latest"):
+            raise ContractCustomError(selector, data=selector)
+
+    class FakeQuote:
+        def __call__(self, *args, **kwargs):
+            return FakeCall()
+
+    class FakeFunctions:
+        quote = FakeQuote()
+
+    class FakeQuoter:
+        functions = FakeFunctions()
+
+    resolver._quoter = FakeQuoter()
+    with pytest.raises(expected_exception) as exc_info:
+        await resolver.resolve(HexStr("0x"), HexStr("0x"))
+    assert exc_info.value.info == expected_info
+    assert exc_info.value.message == selector
+    assert exc_info.value.data == selector

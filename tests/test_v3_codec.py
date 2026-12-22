@@ -148,6 +148,9 @@ def test_v3_get_signer():
     _, signable_message = encoder.encode_order(order_info, dutch_input, dutch_outputs)
     signed_message = SWAPPER.sign_message(signable_message)
     assert encoder.get_signer(order_info, dutch_input, dutch_outputs, signed_message.signature) == SWAPPER.address
+    assert encoder.get_signer(
+        order_info, dutch_input, dutch_outputs, to_hex(signed_message.signature)
+    ) == SWAPPER.address
 
 
 def test_v3_recover_cosigner():
