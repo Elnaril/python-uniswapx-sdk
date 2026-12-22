@@ -13,7 +13,9 @@ from tests.resources import (
 from uniswapx_sdk.api import UniswapXAPI
 from uniswapx_sdk.constants import (
     uniswapx_limit_order_endpoint,
+    uniswapx_limit_orders_endpoint,
     uniswapx_order_endpoint,
+    uniswapx_orders_endpoint,
 )
 from uniswapx_sdk.decoder import (
     ExclusiveDutchOrderDecoder,
@@ -215,7 +217,12 @@ class FakeResponse:
 class FakeSession:
     def __init__(self, response_data):
         self.response_data = response_data
+        self.get_calls = []
         self.post_calls = []
+
+    def get(self, url, params):
+        self.get_calls.append((url, params))
+        return FakeResponse(self.response_data)
 
     def post(self, url, json):
         self.post_calls.append((url, json))
@@ -226,6 +233,49 @@ class FakeSession:
 
     async def __aexit__(self, *args):
         return False
+
+
+@pytest.mark.asyncio
+async def test_get_orders_with_session():
+    session = FakeSession({"orders": []})
+    api = UniswapXAPI(1)
+    result = await api.get_orders(order_status="filled", limit=5, session=session)
+    assert result == {"orders": []}
+    assert session.get_calls == [
+        (
+            uniswapx_orders_endpoint,
+            {"chainId": "1", "orderStatus": "filled", "limit": "5"},
+        )
+    ]
+
+
+@pytest.mark.asyncio
+async def test_get_limit_orders():
+    session = FakeSession({"orders": []})
+    api = UniswapXAPI(1)
+    result = await api.get_limit_orders(order_status="filled", limit=5, cursor="abc", session=session)
+    assert result == {"orders": []}
+    assert session.get_calls == [
+        (
+            uniswapx_limit_orders_endpoint,
+            {"chainId": "1", "orderStatus": "filled", "limit": "5", "cursor": "abc"},
+        )
+    ]
+
+
+@pytest.mark.asyncio
+async def test_get_limit_orders_without_session(monkeypatch):
+    session = FakeSession({"orders": []})
+    monkeypatch.setattr("uniswapx_sdk.api.ClientSession", lambda: session)
+    api = UniswapXAPI(1)
+    result = await api.get_limit_orders()
+    assert result == {"orders": []}
+    assert session.get_calls == [
+        (
+            uniswapx_limit_orders_endpoint,
+            {"chainId": "1", "orderStatus": "open", "limit": "10"},
+        )
+    ]
 
 
 @pytest.mark.asyncio

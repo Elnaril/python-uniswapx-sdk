@@ -180,6 +180,12 @@ api = UniswapXAPI(chain_id)
 result = await api.get_orders(order_status)  # with order_status in open, expired, error, cancelled, filled, insufficient-funds
 orders = result["orders"]
 ```
+`get_orders()` returns a single page of the newest orders. V1 limit orders are stored separately, so they are not returned by `get_orders()` unless you pass `orderType="Limit"`. You can also fetch them from the dedicated paginated limit orders endpoint:
+```python
+result = await api.get_limit_orders(order_status)
+limit_orders = result["orders"]
+```
+`get_limit_orders()` supports cursor pagination and sorting via `cursor`, `sortKey`, `sort`, and `desc`.
 
 ### How to submit an order to the UniswapX API
 Once an order is encoded and signed, you can submit it to the UniswapX API:

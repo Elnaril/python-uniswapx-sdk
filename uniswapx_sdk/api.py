@@ -10,6 +10,7 @@ from hexbytes import HexBytes
 
 from uniswapx_sdk.constants import (
     uniswapx_limit_order_endpoint,
+    uniswapx_limit_orders_endpoint,
     uniswapx_order_endpoint,
     uniswapx_orders_endpoint,
 )
@@ -33,8 +34,8 @@ class UniswapXAPI:
         self.chain_id = chain_id
 
     @staticmethod
-    async def _get_orders(session: ClientSession, **params: str) -> dict[str, Any]:
-        async with session.get(url=uniswapx_orders_endpoint, params=params) as response:
+    async def _get_orders(session: ClientSession, endpoint: str, **params: str) -> dict[str, Any]:
+        async with session.get(url=endpoint, params=params) as response:
             return cast(dict[str, Any], await response.json())
 
     @staticmethod
@@ -56,13 +57,42 @@ class UniswapXAPI:
         :param kwargs: other possible parameters as describe here: https://api.uniswap.org/v2/uniswapx/docs
         :return: The API response dict containing the list of corresponding orders under the "orders" key
         """
+        return await self._get_orders_from_endpoint(
+            uniswapx_orders_endpoint, order_status, limit, session, **kwargs
+        )
+
+    async def get_limit_orders(
+            self,
+            order_status: str = "open",
+            limit: int = 10,
+            session: ClientSession | None = None,
+            **kwargs: str) -> dict[str, Any]:
+        """
+        Get limit orders from UniswapX API (https://api.uniswap.org/v2/limit-orders)
+        :param order_status: one of the following str: open, expired, error, cancelled, filled, insufficient-funds
+        :param limit: result max count
+        :param session: optional. A valid aiohttp.ClientSession instance
+        :param kwargs: other possible parameters as describe here: https://api.uniswap.org/v2/uniswapx/docs
+        :return: The API response dict containing the list of corresponding limit orders under the "orders" key
+        """
+        return await self._get_orders_from_endpoint(
+            uniswapx_limit_orders_endpoint, order_status, limit, session, **kwargs
+        )
+
+    async def _get_orders_from_endpoint(
+            self,
+            endpoint: str,
+            order_status: str,
+            limit: int,
+            session: ClientSession | None,
+            **kwargs: str) -> dict[str, Any]:
         params = kwargs.copy()
         params.update({"chainId": str(self.chain_id), "orderStatus": order_status, "limit": str(limit)})
         if session:
-            return await self._get_orders(session, **params)
+            return await self._get_orders(session, endpoint, **params)
         else:
             async with ClientSession() as client_session:
-                return await self._get_orders(client_session, **params)
+                return await self._get_orders(client_session, endpoint, **params)
 
     async def submit_order(
             self,
