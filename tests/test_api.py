@@ -12,6 +12,7 @@ from tests.resources import (
 )
 from uniswapx_sdk.api import UniswapXAPI
 from uniswapx_sdk.constants import (
+    uniswapx_api_origin,
     uniswapx_limit_order_endpoint,
     uniswapx_limit_orders_endpoint,
     uniswapx_order_endpoint,
@@ -224,8 +225,8 @@ class FakeSession:
         self.get_calls.append((url, params))
         return FakeResponse(self.response_data)
 
-    def post(self, url, json):
-        self.post_calls.append((url, json))
+    def post(self, url, json, headers=None):
+        self.post_calls.append((url, json, headers))
         return FakeResponse(self.response_data)
 
     async def __aenter__(self):
@@ -310,6 +311,7 @@ async def test_submit_order(order_type, expected_endpoint):
                 "quoteId": "quote-id",
                 "requestId": "request-id",
             },
+            {"Origin": uniswapx_api_origin},
         )
     ]
 
@@ -330,6 +332,7 @@ async def test_submit_order_without_session(monkeypatch):
                 "chainId": 1,
                 "orderType": "Dutch_V2",
             },
+            {"Origin": uniswapx_api_origin},
         )
     ]
 

@@ -31,6 +31,7 @@ order_quoter_abi = '[{"inputs":[],"name":"OrdersLengthIncorrect","type":"error"}
 _execute_function_selector = HexStr("0x3f62192e")
 
 uniswapx_api_root = "https://api.uniswap.org/v2/"
+uniswapx_api_origin = "https://app.uniswap.org"
 uniswapx_orders_endpoint = f"{uniswapx_api_root}orders"
 uniswapx_order_endpoint = f"{uniswapx_api_root}order"
 uniswapx_limit_order_endpoint = f"{uniswapx_api_root}limit-order"

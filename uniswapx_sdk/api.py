@@ -4,6 +4,9 @@ Client for the UniswapX API: fetch orders and submit V1 limit, V2 and V3 orders.
 V1 limit orders are stored separately: they are only returned by get_limit_orders() or by
 get_orders(orderType="Limit").
 
+The UniswapX API gateway requires an Origin header on order submissions; it defaults to
+https://app.uniswap.org and can be overridden with UniswapXAPI(chain_id, origin=...).
+
 * Author: Elnaril (elnaril_dev@caramail.com, https://github.com/Elnaril).
 * License: MIT.
 * Doc: https://github.com/Elnaril/python-uniswapx-sdk
@@ -21,6 +24,7 @@ from eth_utils.conversions import to_hex
 from hexbytes import HexBytes
 
 from uniswapx_sdk.constants import (
+    uniswapx_api_origin,
     uniswapx_limit_order_endpoint,
     uniswapx_limit_orders_endpoint,
     uniswapx_order_endpoint,
@@ -42,17 +46,17 @@ def _to_hex(value: HexStr | HexBytes | bytes) -> HexStr:
 
 
 class UniswapXAPI:
-    def __init__(self, chain_id: int) -> None:
+    def __init__(self, chain_id: int, origin: str = uniswapx_api_origin) -> None:
         self.chain_id = chain_id
+        self.origin = origin
 
     @staticmethod
     async def _get_orders(session: ClientSession, endpoint: str, **params: str) -> dict[str, Any]:
         async with session.get(url=endpoint, params=params) as response:
             return cast(dict[str, Any], await response.json())
 
-    @staticmethod
-    async def _post_order(session: ClientSession, endpoint: str, payload: dict[str, Any]) -> dict[str, Any]:
-        async with session.post(url=endpoint, json=payload) as response:
+    async def _post_order(self, session: ClientSession, endpoint: str, payload: dict[str, Any]) -> dict[str, Any]:
+        async with session.post(url=endpoint, json=payload, headers={"Origin": self.origin}) as response:
             return cast(dict[str, Any], await response.json())
 
     async def get_orders(
