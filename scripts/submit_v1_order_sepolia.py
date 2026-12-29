@@ -108,7 +108,7 @@ def alice_creates_dutch_order(alice_account):
 
 async def alice_submits_order(encoded_order, signature):
     api = UniswapXAPI(chain_id)
-    result = await api.submit_order(encoded_order, signature, "Limit")
+    result = await api.submit_v1_order(encoded_order, signature)
     if "hash" not in result:
         raise RuntimeError(f"Order submission failed: {result}")
     print(f" => SUBMIT ORDER: OK (hash: {result['hash']})")

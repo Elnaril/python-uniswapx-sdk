@@ -25,6 +25,9 @@
  - Cosigner data and cosignature support
  - V2 and V3 order hashing, signer/cosigner recovery, and local resolution
  - Exclusive Dutch Order local resolution (`resolve_exclusive_dutch_order`)
+ - Unified `UniswapXAPI`: `get_orders()`, `get_limit_orders()`, `get_quote()`, `sign_permit_data()`, `submit_v1_order()`, `submit_v2_order()`, `submit_v3_order()`, and `submit_cosigned_order()`
+ - Uniswap Trading API support for V2/V3 quotes and order submission, with an optional API key
+ - Enums for API parameters (`TradeType`, `RoutingPreference`, `Protocol`, `Routing`, `OrderType`, `OrderStatus`, etc.)
  - V2 and V3 integration tests
  - Bring coverage to 100%
 ### V0.0.3
@@ -176,34 +179,64 @@ decoded_order = decoder.decode(encoded_order)
 ### How to get orders from UniswapX API
 ```python
 from uniswapx_sdk.api import UniswapXAPI
+from uniswapx_sdk.types import OrderStatus, OrderType
 
 api = UniswapXAPI(chain_id)
-result = await api.get_orders(order_status)  # with order_status in open, expired, error, cancelled, filled, insufficient-funds
+result = await api.get_orders(
+    order_status=OrderStatus.OPEN,
+    order_type=OrderType.Dutch_V2,  # optional
+)
 orders = result["orders"]
 ```
-`get_orders()` returns a single page of the newest orders. V1 limit orders are stored separately, so they are not returned by `get_orders()` unless you pass `orderType="Limit"`. You can also fetch them from the dedicated paginated limit orders endpoint:
+`get_orders()` returns a single page of the newest orders. V1 limit orders are stored separately, so they are not returned by `get_orders()` unless you pass `order_type=OrderType.Limit`. You can also fetch them from the dedicated paginated limit orders endpoint:
 ```python
-result = await api.get_limit_orders(order_status)
+result = await api.get_limit_orders(OrderStatus.OPEN)
 limit_orders = result["orders"]
 ```
 `get_limit_orders()` supports cursor pagination and sorting via `cursor`, `sortKey`, `sort`, and `desc`.
 
-### How to submit an order to the UniswapX API
-Once an order is encoded and signed, you can submit it to the UniswapX API:
+### How to submit a V1 limit order
+V1 limit orders have no cosigner and can be submitted directly:
 ```python
 from uniswapx_sdk.api import UniswapXAPI
 
 api = UniswapXAPI(chain_id)
-result = await api.submit_order(
+result = await api.submit_v1_order(
     encoded_order,
     signature,
-    order_type,  # "Limit" for V1 limit orders, "Dutch_V2" for V2 orders, "Dutch_V3" for V3 orders
     quote_id=quote_id,  # optional
     request_id=request_id,  # optional
 )
 order_hash = result["hash"]
 ```
-V1 orders must be limit orders (no decay), as the API no longer accepts decaying V1 orders. V2 and V3 orders are submitted to the Dutch auction order endpoint, while V1 limit orders are submitted to the limit order endpoint.
+V1 orders must be limit orders (no decay): the API no longer accepts decaying V1 orders.
+
+### How to submit a V2 or V3 order through the Uniswap Trading API
+V2 and V3 orders must be cosigned by Uniswap's backend, so the swapper cannot submit them directly to the UniswapX service. Instead, request a quote from the Uniswap Trading API, sign the returned permit data, and submit the signed quote. The Trading API adds the cosigner data and cosignature and posts the order to the UniswapX service. These methods require a Uniswap Trading API key.
+```python
+from uniswapx_sdk.api import UniswapXAPI
+from uniswapx_sdk.types import Protocol, RoutingPreference, TradeType
+
+api = UniswapXAPI(chain_id, api_key)  # api_key is your Uniswap Trading API key
+quote_response = await api.get_quote(
+    token_in=in_token_address,
+    token_out=out_token_address,
+    amount=amount_in_base_units,
+    trade_type=TradeType.EXACT_INPUT,
+    swapper=your_account.address,
+    slippage_tolerance=0.5,
+    routing_preference=RoutingPreference.BEST_PRICE,
+    protocols=[Protocol.UNISWAPX_V2],  # or [Protocol.UNISWAPX_V3]
+)
+signature = UniswapXAPI.sign_permit_data(quote_response["permitData"], your_account)
+order_response = await api.submit_v2_order(quote_response, signature)  # or submit_v3_order()
+order_id = order_response["orderId"]
+```
+The order is then visible via `api.get_orders()` (the filler endpoint) or the Trading API's `GET /v1/orders` endpoint.
+
+UniswapX support in the Trading API is chain-limited: V2 is available on Ethereum mainnet, while V3 is available on Arbitrum, Arc, Avalanche, Base, BNB, Ink, Monad, Robinhood, Tempo, and Unichain. Sepolia is not supported. Also note that `get_quote()` is a generic Uniswap Trading API quote endpoint and can return other routings (e.g. `CLASSIC`, `PRIORITY`, `BRIDGE`); `submit_v2_order()` and `submit_v3_order()` validate that the quote routing matches the expected UniswapX version.
+
+If you already have a fully cosigned V2/V3 order (e.g. fetched from the UniswapX API after a Trading API submission), you can re-submit it to the legacy endpoint with `api.submit_cosigned_order(encoded_order, signature, OrderType.Dutch_V2)`.
 
 ### How to fill an order
 Let's say you want to fill (execute) a Dutch order. First you encode it as follows:

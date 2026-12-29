@@ -1,4 +1,7 @@
 from aiohttp import ClientSession
+from eth_account import Account
+from eth_account.messages import encode_typed_data
+from eth_utils import keccak
 from eth_utils.conversions import to_hex
 from hexbytes import HexBytes
 import pytest
@@ -17,6 +20,8 @@ from uniswapx_sdk.constants import (
     uniswapx_limit_orders_endpoint,
     uniswapx_order_endpoint,
     uniswapx_orders_endpoint,
+    uniswapx_trading_api_order_endpoint,
+    uniswapx_trading_api_quote_endpoint,
 )
 from uniswapx_sdk.decoder import (
     ExclusiveDutchOrderDecoder,
@@ -24,6 +29,19 @@ from uniswapx_sdk.decoder import (
     V3DutchOrderDecoder,
 )
 from uniswapx_sdk.encoder import encode_relative_blocks
+from uniswapx_sdk.types import (
+    AutoSlippage,
+    OrderStatus,
+    OrderType,
+    PermitAmount,
+    Protocol,
+    Routing,
+    RoutingPreference,
+    SpreadOptimization,
+    SwapSource,
+    TradeType,
+    Urgency,
+)
 
 
 # https://api.uniswap.org/v2/orders?limit=10&sortKey=createdAt&desc=true&chainId=1
@@ -183,9 +201,7 @@ async def test_get_orders(
     kwargs = {}
     if order_hash:
         kwargs["orderHash"] = order_hash
-    if order_type:
-        kwargs["orderType"] = order_type
-    api_result = await api.get_orders(order_status=order_status, limit=limit, **kwargs)
+    api_result = await api.get_orders(order_status=order_status, limit=limit, order_type=order_type, **kwargs)
     assert len(api_result["orders"]) == expected_order_count
     if expected_order:
         # The API may return additional fields (e.g. quoteId, nonce, swapper),
@@ -197,7 +213,9 @@ async def test_get_orders(
         assert order_checker(expected_order)
 
     async with ClientSession() as client_session:
-        api_result_with_seesion = await api.get_orders(order_status=order_status, limit=limit, session=client_session, **kwargs)  # noqa
+        api_result_with_seesion = await api.get_orders(
+            order_status=order_status, limit=limit, order_type=order_type, session=client_session, **kwargs
+        )
         assert api_result_with_seesion == api_result
 
 
@@ -221,8 +239,8 @@ class FakeSession:
         self.get_calls = []
         self.post_calls = []
 
-    def get(self, url, params):
-        self.get_calls.append((url, params))
+    def get(self, url, params, headers=None):
+        self.get_calls.append((url, params, headers))
         return FakeResponse(self.response_data)
 
     def post(self, url, json, headers=None):
@@ -246,6 +264,24 @@ async def test_get_orders_with_session():
         (
             uniswapx_orders_endpoint,
             {"chainId": "1", "orderStatus": "filled", "limit": "5"},
+            {"Origin": uniswapx_api_origin},
+        )
+    ]
+
+
+@pytest.mark.asyncio
+async def test_get_orders_with_order_type():
+    session = FakeSession({"orders": []})
+    api = UniswapXAPI(1)
+    result = await api.get_orders(
+        order_status=OrderStatus.FILLED, limit=5, order_type=OrderType.Limit, session=session
+    )
+    assert result == {"orders": []}
+    assert session.get_calls == [
+        (
+            uniswapx_orders_endpoint,
+            {"chainId": "1", "orderStatus": "filled", "limit": "5", "orderType": "Limit"},
+            {"Origin": uniswapx_api_origin},
         )
     ]
 
@@ -260,6 +296,7 @@ async def test_get_limit_orders():
         (
             uniswapx_limit_orders_endpoint,
             {"chainId": "1", "orderStatus": "filled", "limit": "5", "cursor": "abc"},
+            {"Origin": uniswapx_api_origin},
         )
     ]
 
@@ -275,23 +312,66 @@ async def test_get_limit_orders_without_session(monkeypatch):
         (
             uniswapx_limit_orders_endpoint,
             {"chainId": "1", "orderStatus": "open", "limit": "10"},
+            {"Origin": uniswapx_api_origin},
         )
     ]
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "order_type, expected_endpoint",
-    (
-        ("Limit", uniswapx_limit_order_endpoint),
-        ("Dutch_V2", uniswapx_order_endpoint),
-        ("Dutch_V3", uniswapx_order_endpoint),
-    ),
-)
-async def test_submit_order(order_type, expected_endpoint):
+async def test_submit_v1_order():
     session = FakeSession({"hash": "0x1234"})
     api = UniswapXAPI(1)
-    result = await api.submit_order(
+    result = await api.submit_v1_order(
+        encoded_order=b"\x01\x02",
+        signature=HexBytes("0x0304"),
+        quote_id="quote-id",
+        request_id="request-id",
+        session=session,
+    )
+    assert result == {"hash": "0x1234"}
+    assert session.post_calls == [
+        (
+            uniswapx_limit_order_endpoint,
+            {
+                "encodedOrder": "0x0102",
+                "signature": "0x0304",
+                "chainId": 1,
+                "orderType": "Limit",
+                "quoteId": "quote-id",
+                "requestId": "request-id",
+            },
+            {"Origin": uniswapx_api_origin},
+        )
+    ]
+
+
+@pytest.mark.asyncio
+async def test_submit_v1_order_without_session(monkeypatch):
+    session = FakeSession({"hash": "0x1234"})
+    monkeypatch.setattr("uniswapx_sdk.api.ClientSession", lambda: session)
+    api = UniswapXAPI(1)
+    result = await api.submit_v1_order("0x0102", "0304")
+    assert result == {"hash": "0x1234"}
+    assert session.post_calls == [
+        (
+            uniswapx_limit_order_endpoint,
+            {
+                "encodedOrder": "0x0102",
+                "signature": "0x0304",
+                "chainId": 1,
+                "orderType": "Limit",
+            },
+            {"Origin": uniswapx_api_origin},
+        )
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("order_type", (OrderType.Dutch_V2, OrderType.Dutch_V3))
+async def test_submit_cosigned_order(order_type):
+    session = FakeSession({"hash": "0x1234"})
+    api = UniswapXAPI(1)
+    result = await api.submit_cosigned_order(
         encoded_order=b"\x01\x02",
         signature=HexBytes("0x0304"),
         order_type=order_type,
@@ -302,12 +382,12 @@ async def test_submit_order(order_type, expected_endpoint):
     assert result == {"hash": "0x1234"}
     assert session.post_calls == [
         (
-            expected_endpoint,
+            uniswapx_order_endpoint,
             {
                 "encodedOrder": "0x0102",
                 "signature": "0x0304",
                 "chainId": 1,
-                "orderType": order_type,
+                "orderType": str(order_type),
                 "quoteId": "quote-id",
                 "requestId": "request-id",
             },
@@ -317,28 +397,229 @@ async def test_submit_order(order_type, expected_endpoint):
 
 
 @pytest.mark.asyncio
-async def test_submit_order_without_session(monkeypatch):
-    session = FakeSession({"hash": "0x1234"})
-    monkeypatch.setattr("uniswapx_sdk.api.ClientSession", lambda: session)
+async def test_submit_cosigned_order_unsupported_order_type():
     api = UniswapXAPI(1)
-    result = await api.submit_order("0x0102", "0304", "Dutch_V2")
-    assert result == {"hash": "0x1234"}
+    with pytest.raises(ValueError, match="Unsupported cosigned order type"):
+        await api.submit_cosigned_order(b"\x01\x02", b"\x03\x04", OrderType.Limit)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "submit_method, routing",
+    (
+        ("submit_v2_order", Routing.DUTCH_V2),
+        ("submit_v3_order", Routing.DUTCH_V3),
+    ),
+)
+async def test_submit_trading_api_order(submit_method, routing):
+    session = FakeSession({"orderId": "0x1234"})
+    api = UniswapXAPI(1, "api-key")
+    quote_response = {"quote": {"encodedOrder": "0x0102"}, "routing": str(routing)}
+    result = await getattr(api, submit_method)(quote_response, b"\x03\x04", session=session)
+    assert result == {"orderId": "0x1234"}
     assert session.post_calls == [
         (
-            uniswapx_order_endpoint,
+            uniswapx_trading_api_order_endpoint,
             {
-                "encodedOrder": "0x0102",
                 "signature": "0x0304",
-                "chainId": 1,
-                "orderType": "Dutch_V2",
+                "quote": {"encodedOrder": "0x0102"},
+                "routing": str(routing),
             },
-            {"Origin": uniswapx_api_origin},
+            {"Origin": uniswapx_api_origin, "x-api-key": "api-key"},
         )
     ]
 
 
 @pytest.mark.asyncio
-async def test_submit_order_unsupported_order_type():
+async def test_submit_trading_api_order_without_session(monkeypatch):
+    session = FakeSession({"orderId": "0x1234"})
+    monkeypatch.setattr("uniswapx_sdk.api.ClientSession", lambda: session)
+    api = UniswapXAPI(1, "api-key")
+    quote_response = {"quote": {"encodedOrder": "0x0102"}, "routing": "DUTCH_V2"}
+    result = await api.submit_v2_order(quote_response, "0x0304")
+    assert result == {"orderId": "0x1234"}
+    assert session.post_calls == [
+        (
+            uniswapx_trading_api_order_endpoint,
+            {
+                "signature": "0x0304",
+                "quote": {"encodedOrder": "0x0102"},
+                "routing": "DUTCH_V2",
+            },
+            {"Origin": uniswapx_api_origin, "x-api-key": "api-key"},
+        )
+    ]
+
+
+@pytest.mark.asyncio
+async def test_submit_trading_api_order_wrong_routing():
+    api = UniswapXAPI(1, "api-key")
+    quote_response = {"quote": {}, "routing": "DUTCH_V3"}
+    with pytest.raises(ValueError, match="Expected a DUTCH_V2 quote"):
+        await api.submit_v2_order(quote_response, b"\x03\x04")
+
+
+@pytest.mark.asyncio
+async def test_submit_trading_api_order_without_api_key():
     api = UniswapXAPI(1)
-    with pytest.raises(ValueError, match="Unsupported order type"):
-        await api.submit_order(b"\x01\x02", b"\x03\x04", "Dutch")
+    quote_response = {"quote": {}, "routing": "DUTCH_V2"}
+    with pytest.raises(ValueError, match="API key is required"):
+        await api.submit_v2_order(quote_response, b"\x03\x04")
+
+
+@pytest.mark.asyncio
+async def test_get_quote():
+    session = FakeSession({"quote": {}, "routing": "DUTCH_V2"})
+    api = UniswapXAPI(1, "api-key")
+    token_in = Web3.to_checksum_address("0x0000000000000000000000000000000000000001")
+    token_out = Web3.to_checksum_address("0x0000000000000000000000000000000000000002")
+    swapper = Web3.to_checksum_address("0x0000000000000000000000000000000000000003")
+    result = await api.get_quote(
+        token_in=token_in,
+        token_out=token_out,
+        amount=1000,
+        trade_type=TradeType.EXACT_INPUT,
+        swapper=swapper,
+        slippage_tolerance=0.5,
+        routing_preference=RoutingPreference.BEST_PRICE,
+        protocols=[Protocol.UNISWAPX_V2],
+        session=session,
+    )
+    assert result == {"quote": {}, "routing": "DUTCH_V2"}
+    assert session.post_calls == [
+        (
+            uniswapx_trading_api_quote_endpoint,
+            {
+                "type": "EXACT_INPUT",
+                "amount": "1000",
+                "tokenInChainId": 1,
+                "tokenOutChainId": 1,
+                "tokenIn": token_in,
+                "tokenOut": token_out,
+                "slippageTolerance": 0.5,
+                "routingPreference": "BEST_PRICE",
+                "swapper": swapper,
+                "protocols": ["UNISWAPX_V2"],
+            },
+            {"Origin": uniswapx_api_origin, "x-api-key": "api-key"},
+        )
+    ]
+
+
+@pytest.mark.asyncio
+async def test_get_quote_without_session(monkeypatch):
+    session = FakeSession({"quote": {}})
+    monkeypatch.setattr("uniswapx_sdk.api.ClientSession", lambda: session)
+    api = UniswapXAPI(1, "api-key")
+    token_in = Web3.to_checksum_address("0x0000000000000000000000000000000000000001")
+    token_out = Web3.to_checksum_address("0x0000000000000000000000000000000000000002")
+    result = await api.get_quote(token_in, token_out, 1000)
+    assert result == {"quote": {}}
+    assert session.post_calls == [
+        (
+            uniswapx_trading_api_quote_endpoint,
+            {
+                "type": "EXACT_INPUT",
+                "amount": "1000",
+                "tokenInChainId": 1,
+                "tokenOutChainId": 1,
+                "tokenIn": token_in,
+                "tokenOut": token_out,
+                "slippageTolerance": 0.5,
+                "routingPreference": "BEST_PRICE",
+            },
+            {"Origin": uniswapx_api_origin, "x-api-key": "api-key"},
+        )
+    ]
+
+
+@pytest.mark.asyncio
+async def test_get_quote_with_all_options():
+    session = FakeSession({"quote": {}})
+    api = UniswapXAPI(1, "api-key")
+    token_in = Web3.to_checksum_address("0x0000000000000000000000000000000000000001")
+    token_out = Web3.to_checksum_address("0x0000000000000000000000000000000000000002")
+    result = await api.get_quote(
+        token_in=token_in,
+        token_out=token_out,
+        amount=1000,
+        trade_type=TradeType.EXACT_OUTPUT,
+        auto_slippage=AutoSlippage.DEFAULT,
+        routing_preference=RoutingPreference.FASTEST,
+        protocols=[Protocol.V3],
+        permit_amount=PermitAmount.EXACT,
+        urgency=Urgency.FAST,
+        spread_optimization=SpreadOptimization.PRICE,
+        swap_source=SwapSource.WALLET,
+        session=session,
+    )
+    assert result == {"quote": {}}
+    assert session.post_calls == [
+        (
+            uniswapx_trading_api_quote_endpoint,
+            {
+                "type": "EXACT_OUTPUT",
+                "amount": "1000",
+                "tokenInChainId": 1,
+                "tokenOutChainId": 1,
+                "tokenIn": token_in,
+                "tokenOut": token_out,
+                "routingPreference": "FASTEST",
+                "autoSlippage": "DEFAULT",
+                "protocols": ["V3"],
+                "permitAmount": "EXACT",
+                "urgency": "FAST",
+                "spreadOptimization": "PRICE",
+                "swapSource": "WALLET",
+            },
+            {"Origin": uniswapx_api_origin, "x-api-key": "api-key"},
+        )
+    ]
+
+
+@pytest.mark.asyncio
+async def test_get_quote_without_api_key():
+    api = UniswapXAPI(1)
+    token_in = Web3.to_checksum_address("0x0000000000000000000000000000000000000001")
+    token_out = Web3.to_checksum_address("0x0000000000000000000000000000000000000002")
+    with pytest.raises(ValueError, match="API key is required"):
+        await api.get_quote(token_in, token_out, 1000)
+
+
+def test_sign_permit_data():
+    account = Account.from_key(keccak(text="moo"))
+    permit_data = {
+        "domain": {
+            "name": "Permit2",
+            "chainId": 1,
+            "verifyingContract": "0x000000000022D473030F116dDEE9F6B43aC78BA3",
+        },
+        "types": {
+            "EIP712Domain": [
+                {"name": "name", "type": "string"},
+                {"name": "chainId", "type": "uint256"},
+                {"name": "verifyingContract", "type": "address"},
+            ],
+            "Foo": [{"name": "x", "type": "uint256"}],
+        },
+        "values": {"x": 1},
+    }
+    signature = UniswapXAPI.sign_permit_data(permit_data, account)
+    assert signature.startswith("0x")
+    message_types = dict(permit_data["types"])
+    message_types.pop("EIP712Domain")
+    signable_message = encode_typed_data(
+        domain_data=permit_data["domain"],
+        message_types=message_types,
+        message_data=permit_data["values"],
+    )
+    assert Account.recover_message(signable_message, signature=signature) == account.address
+
+
+def test_enums():
+    assert str(OrderType.Dutch_V2) == "Dutch_V2"
+    assert str(OrderStatus.OPEN) == "open"
+    assert str(TradeType.EXACT_INPUT) == "EXACT_INPUT"
+    assert str(RoutingPreference.BEST_PRICE) == "BEST_PRICE"
+    assert str(Protocol.UNISWAPX_V2) == "UNISWAPX_V2"
+    assert str(Routing.DUTCH_V2) == "DUTCH_V2"

@@ -8,6 +8,7 @@ Data types used by the Python UniswapX SDK to describe V1, V2 and V3 UniswapX or
   or do it yourself if you can: https://github.com/Elnaril/python-uniswapx-sdk
 """
 from dataclasses import dataclass
+from enum import Enum
 
 from eth_typing import ChecksumAddress
 from eth_typing.encoding import HexStr
@@ -19,6 +20,89 @@ from uniswapx_sdk.constants import (
     v3_dutch_order_reactor_address,
     zero_address,
 )
+
+
+class _StrEnum(str, Enum):
+    def __str__(self) -> str:
+        return str(self.value)
+
+
+class TradeType(_StrEnum):
+    EXACT_INPUT = "EXACT_INPUT"
+    EXACT_OUTPUT = "EXACT_OUTPUT"
+
+
+class RoutingPreference(_StrEnum):
+    BEST_PRICE = "BEST_PRICE"
+    FASTEST = "FASTEST"
+
+
+class Protocol(_StrEnum):
+    V2 = "V2"
+    V3 = "V3"
+    V4 = "V4"
+    UNISWAPX = "UNISWAPX"
+    UNISWAPX_V2 = "UNISWAPX_V2"
+    UNISWAPX_V3 = "UNISWAPX_V3"
+    UNISWAPX_LATEST = "UNISWAPX_LATEST"
+
+
+class Routing(_StrEnum):
+    CLASSIC = "CLASSIC"
+    DUTCH_LIMIT = "DUTCH_LIMIT"
+    DUTCH_V2 = "DUTCH_V2"
+    DUTCH_V3 = "DUTCH_V3"
+    BRIDGE = "BRIDGE"
+    LIMIT_ORDER = "LIMIT_ORDER"
+    PRIORITY = "PRIORITY"
+    WRAP = "WRAP"
+    UNWRAP = "UNWRAP"
+    CHAINED = "CHAINED"
+    SVM_SWAP = "SVM_SWAP"
+
+
+class OrderType(_StrEnum):
+    Limit = "Limit"
+    Dutch = "Dutch"
+    Dutch_V2 = "Dutch_V2"
+    Dutch_V3 = "Dutch_V3"
+    Priority = "Priority"
+    Dutch_V1_V2 = "Dutch_V1_V2"
+
+
+class OrderStatus(_StrEnum):
+    OPEN = "open"
+    EXPIRED = "expired"
+    ERROR = "error"
+    CANCELLED = "cancelled"
+    FILLED = "filled"
+    UNVERIFIED = "unverified"
+    INSUFFICIENT_FUNDS = "insufficient-funds"
+
+
+class AutoSlippage(_StrEnum):
+    DEFAULT = "DEFAULT"
+
+
+class PermitAmount(_StrEnum):
+    FULL = "FULL"
+    EXACT = "EXACT"
+
+
+class Urgency(_StrEnum):
+    NORMAL = "NORMAL"
+    FAST = "FAST"
+    URGENT = "URGENT"
+
+
+class SpreadOptimization(_StrEnum):
+    EXECUTION = "EXECUTION"
+    PRICE = "PRICE"
+
+
+class SwapSource(_StrEnum):
+    UNIVERSAL_ROUTER = "UNIVERSAL_ROUTER"
+    WALLET = "WALLET"
 
 
 @dataclass

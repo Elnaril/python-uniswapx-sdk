@@ -37,6 +37,10 @@ uniswapx_order_endpoint = f"{uniswapx_api_root}order"
 uniswapx_limit_order_endpoint = f"{uniswapx_api_root}limit-order"
 uniswapx_limit_orders_endpoint = f"{uniswapx_api_root}limit-orders"
 
+uniswapx_trading_api_root = "https://trade-api.gateway.uniswap.org/v1"
+uniswapx_trading_api_quote_endpoint = f"{uniswapx_trading_api_root}/quote"
+uniswapx_trading_api_order_endpoint = f"{uniswapx_trading_api_root}/order"
+
 permit2_domain_data = {"name": "Permit2", "chainId": 1, "verifyingContract": permit2_address}  # noqa
 exclusive_dutch_order_abi = ['((address,address,uint256,uint256,address,bytes),uint256,uint256,address,uint256,(address,uint256,uint256),(address,uint256,uint256,address)[])']  # noqa
 exclusive_dutch_order_types = {'PermitWitnessTransferFrom': [{'name': 'permitted', 'type': 'TokenPermissions'}, {'name': 'spender', 'type': 'address'}, {'name': 'nonce', 'type': 'uint256'}, {'name': 'deadline', 'type': 'uint256'}, {'name': 'witness', 'type': 'ExclusiveDutchOrder'}], 'TokenPermissions': [{'name': 'token', 'type': 'address'}, {'name': 'amount', 'type': 'uint256'}], 'ExclusiveDutchOrder': [{'name': 'info', 'type': 'OrderInfo'}, {'name': 'decayStartTime', 'type': 'uint256'}, {'name': 'decayEndTime', 'type': 'uint256'}, {'name': 'exclusiveFiller', 'type': 'address'}, {'name': 'exclusivityOverrideBps', 'type': 'uint256'}, {'name': 'inputToken', 'type': 'address'}, {'name': 'inputStartAmount', 'type': 'uint256'}, {'name': 'inputEndAmount', 'type': 'uint256'}, {'name': 'outputs', 'type': 'DutchOutput[]'}], 'OrderInfo': [{'name': 'reactor', 'type': 'address'}, {'name': 'swapper', 'type': 'address'}, {'name': 'nonce', 'type': 'uint256'}, {'name': 'deadline', 'type': 'uint256'}, {'name': 'additionalValidationContract', 'type': 'address'}, {'name': 'additionalValidationData', 'type': 'bytes'}], 'DutchOutput': [{'name': 'token', 'type': 'address'}, {'name': 'startAmount', 'type': 'uint256'}, {'name': 'endAmount', 'type': 'uint256'}, {'name': 'recipient', 'type': 'address'}]}  # noqa
